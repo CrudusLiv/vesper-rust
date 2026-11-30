@@ -1,10 +1,17 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::Tensor;
 use serde_json::Value;
+
+// ONNX Runtime allows one global environment per process; every model shares it.
+pub fn onnx_env() -> Result<ort::environment::Environment, String> {
+    static ENV: std::sync::OnceLock<Result<ort::environment::Environment, String>> =
+        std::sync::OnceLock::new();
+    ENV.get_or_init(|| ort::init().build().map_err(|e| e.to_string()))
+        .clone()
+}
 
 // all-MiniLM-L6-v2 as fastembed runs it: 128-token cap, mean pooling, L2 normalisation.
 const MAX_TOKENS: usize = 128;
@@ -13,7 +20,6 @@ const MAX_WORD_CHARS: usize = 100;
 pub struct Embedder {
     session: Session,
     vocab: HashMap<String, i64>,
-    _env: Environment,
 }
 
 impl Embedder {
@@ -27,15 +33,10 @@ impl Embedder {
             .iter()
             .filter_map(|(token, id)| Some((token.clone(), id.as_i64()?)))
             .collect();
-        let env = ort::init().build().map_err(|e| e.to_string())?;
-        let session = Session::builder(&env)
+        let session = Session::builder(&onnx_env()?)
             .and_then(|mut b| b.commit_from_file(dir.join("model.onnx")))
             .map_err(|e| e.to_string())?;
-        Ok(Embedder {
-            session,
-            vocab,
-            _env: env,
-        })
+        Ok(Embedder { session, vocab })
     }
 
     pub fn embed(&mut self, text: &str) -> Result<Vec<f32>, String> {

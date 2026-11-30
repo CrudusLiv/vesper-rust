@@ -5,8 +5,13 @@ use std::thread;
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_OEM_3};
+
+use serde_json::Value;
+
+use crate::{config, keys};
 
 const WHISPER_RATE: u32 = 16_000;
 // Shorter presses are accidental taps, not speech.
@@ -87,10 +92,65 @@ fn transcribe(ctx: &WhisperContext, audio: &[f32]) -> Result<String, String> {
 
 // Polled like sense: no keyboard hook to install. The key isn't swallowed, so a held
 // backtick still reaches whatever app has focus.
+// The keyboard hook swallows the key and flips PTT_DOWN; paused Vesper never opens the mic.
 fn wait_for_key(down: bool) {
-    while (unsafe { GetAsyncKeyState(VK_OEM_3.0 as i32) } < 0) != down {
+    while (keys::PTT_DOWN.load(Ordering::Relaxed) && !config::paused()) != down {
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+// Python Vesper's clap_detector: two sharp peaks within the window interrupt Vesper mid-reply.
+pub fn spawn_clap_detector(conf: &Value, on_clap: impl Fn() + Send + 'static) {
+    if !conf["clap_enabled"].as_bool().unwrap_or(false) {
+        return;
+    }
+    let threshold = conf["clap_threshold"].as_f64().unwrap_or(0.7) as f32;
+    let window = Duration::from_secs_f64(conf["clap_window_s"].as_f64().unwrap_or(0.8));
+    let cooldown = Duration::from_millis(150);
+    thread::spawn(move || {
+        let Some(mic) = cpal::default_host().default_input_device() else {
+            return;
+        };
+        let Ok(config) = mic.default_input_config() else {
+            return;
+        };
+        let mut claps: Vec<Instant> = Vec::new();
+        let stream = mic.build_input_stream(
+            config.config(),
+            move |data: &[f32], _: &_| {
+                // While push-to-talk records, the user's own voice must not count as claps.
+                if keys::PTT_DOWN.load(Ordering::Relaxed) {
+                    claps.clear();
+                    return;
+                }
+                if data.iter().fold(0f32, |m, s| m.max(s.abs())) < threshold {
+                    return;
+                }
+                let now = Instant::now();
+                claps.retain(|t| now.duration_since(*t) <= window);
+                if claps
+                    .last()
+                    .is_some_and(|t| now.duration_since(*t) < cooldown)
+                {
+                    return;
+                }
+                claps.push(now);
+                if claps.len() >= 2 {
+                    claps.clear();
+                    on_clap();
+                }
+            },
+            |_| {},
+            None,
+        );
+        if let Ok(stream) = stream
+            && stream.play().is_ok()
+        {
+            loop {
+                thread::park();
+            }
+        }
+    });
 }
 
 // ponytail: linear interpolation without a low-pass filter; fine for speech into Whisper,

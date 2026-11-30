@@ -293,7 +293,7 @@ pub fn scan_deadlines(md: &str, today: &str) -> Vec<Deadline> {
             let key = sha1_hex(format!("{due}|{course}|{title}").as_bytes())[..12].to_string();
             Some(Deadline {
                 key,
-                                course,
+                course,
                 title,
                 days: days_between(today, due)?,
             })
@@ -541,7 +541,7 @@ impl Heartbeat {
         let clock = Local::now();
         let gap = self.last_poll.map_or(0, |last| clock.utc - last);
         self.last_poll = Some(clock.utc);
-        if python_vesper_running() {
+        if python_vesper_running() || config::paused() {
             return;
         }
         let conf = config::load();
@@ -1587,10 +1587,17 @@ mod tests {
     #[ignore]
     fn live_signals_are_readable() {
         assert!(power_status().is_some(), "power status");
-        assert!(running_processes().iter().any(|p| p == "explorer.exe"), "process list");
+        assert!(
+            running_processes().iter().any(|p| p == "explorer.exe"),
+            "process list"
+        );
         assert!(google::events(1, 5, 0).is_ok(), "calendar");
         assert!(google::due_reminders().is_ok(), "reminders");
-        println!("python vesper running: {}, unread notices: {}", python_vesper_running(), count_unread());
+        println!(
+            "python vesper running: {}, unread notices: {}",
+            python_vesper_running(),
+            count_unread()
+        );
     }
 
     #[test]

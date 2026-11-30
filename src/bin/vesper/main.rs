@@ -12,6 +12,8 @@ mod google;
 mod heartbeat;
 mod intake;
 mod jobs;
+mod keys;
+mod kokoro;
 mod mcp;
 mod pc;
 mod search;
@@ -89,6 +91,7 @@ struct App {
     heartbeat: Receiver<heartbeat::Out>,
     conversation: Arc<Mutex<Vec<heartbeat::Turn>>>,
     approvals: Receiver<Approval>,
+    unclear_answers: u8,
     pending: VecDeque<(Approval, Instant)>,
 }
 
@@ -198,9 +201,20 @@ impl App {
             None
         };
 
-        let speaker = speak::spawn()
+        let speaker = speak::spawn(&config::load())
             .map_err(|e| log.push((Who::System, format!("speech off: {e}"))))
             .ok();
+
+        let conf = config::load();
+        if let Err(e) = keys::start(conf["ptt_key"].as_str().unwrap_or("`")) {
+            log.push((Who::System, format!("push-to-talk off: {e}")));
+        }
+        if let Some(speaker) = &speaker {
+            let speaker = speaker.clone();
+            voice::spawn_clap_detector(&conf, move || {
+                let _ = speaker.send(Say::Stop);
+            });
+        }
 
         let sense = thread::spawn(sense::run);
 
@@ -229,6 +243,7 @@ impl App {
             heartbeat,
             conversation,
             approvals,
+            unclear_answers: 0,
             pending: VecDeque::new(),
             // Without a tray icon, X must really quit or the app would be unreachable.
             window: window.filter(|_| tray.is_some()),
@@ -247,6 +262,19 @@ impl App {
         }
         self.input.clear();
         self.log.push((Who::You, text.clone()));
+        if let Some(pause) = killswitch_phrase(&text) {
+            config::set_paused(pause);
+            let reply = if pause {
+                "Standing down. Say nothing more — use the tray to bring me back."
+            } else {
+                "Back online."
+            };
+            self.log.push((Who::Vesper, reply.into()));
+            if !pause {
+                self.say(Say::Text(reply.into()));
+            }
+            return;
+        }
         self.remember_turn("user", &text);
         self.ask(&text);
     }
@@ -259,6 +287,33 @@ impl App {
                 day: clock::Local::now().today(),
             });
         }
+    }
+
+    // A spoken yes/no answers the approval card; one unclear answer gets a re-ask, then it denies.
+    fn answer_by_voice(&mut self, heard: &str) -> bool {
+        let Some((approval, _)) = self.pending.front() else {
+            return false;
+        };
+        let tool = approval.tool.clone();
+        let outcome = match yes_or_no(heard) {
+            Some(true) => "approved",
+            Some(false) => "cancelled",
+            None if self.unclear_answers == 0 => {
+                self.unclear_answers = 1;
+                self.say(Say::Text(format!(
+                    "Sorry — should I run {tool}? Yes or no."
+                )));
+                return true;
+            }
+            None => "cancelled",
+        };
+        self.unclear_answers = 0;
+        if let Some((approval, _)) = self.pending.pop_front() {
+            self.log
+                .push((Who::System, format!("{outcome} by voice: {tool}")));
+            approval.answer(outcome);
+        }
+        true
     }
 
     fn flush_speech(&mut self) {
@@ -406,7 +461,7 @@ impl eframe::App for App {
                 VoiceEvent::Heard(text) => {
                     self.listening = false;
                     self.thinking = false;
-                    if !text.is_empty() {
+                    if !text.is_empty() && !self.answer_by_voice(&text) {
                         self.input = text;
                         self.send();
                     }
@@ -420,6 +475,15 @@ impl eframe::App for App {
         }
 
         egui::Panel::bottom("input").show(ui, |ui| {
+            let paused = config::paused();
+            let label = if paused {
+                "▶ Resume Vesper"
+            } else {
+                "⏸ Pause"
+            };
+            if ui.small_button(label).clicked() {
+                config::set_paused(!paused);
+            }
             let field = ui.add(
                 TextEdit::singleline(&mut self.input)
                     .hint_text("Talk to Vesper…")
@@ -431,8 +495,19 @@ impl eframe::App for App {
             }
         });
 
-        self.pending
-            .extend(self.approvals.try_iter().map(|a| (a, Instant::now())));
+        let arrived: Vec<Approval> = self.approvals.try_iter().collect();
+        for approval in arrived {
+            // Paused Vesper auto-denies everything gated, like Python's kill switch.
+            if config::paused() {
+                approval.answer("paused");
+                continue;
+            }
+            self.say(Say::Text(format!(
+                "Should I run {}? Say yes or no.",
+                approval.tool
+            )));
+            self.pending.push_back((approval, Instant::now()));
+        }
         if self
             .pending
             .front()
@@ -600,4 +675,72 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("Vesper", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}
+
+// Python Vesper's confirm phrases (voice/safety.py).
+const YES_PHRASES: &[&str] = &[
+    "yes",
+    "yeah",
+    "yep",
+    "yup",
+    "sure",
+    "go ahead",
+    "do it",
+    "confirm",
+    "confirmed",
+];
+const NO_PHRASES: &[&str] = &["no", "nope", "nah", "cancel", "stop", "dont", "negative"];
+
+fn normalized(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn yes_or_no(heard: &str) -> Option<bool> {
+    let said = normalized(heard);
+    let says = |phrases: &[&str]| {
+        phrases
+            .iter()
+            .any(|p| said == *p || said.starts_with(&format!("{p} ")))
+    };
+    match (says(YES_PHRASES), says(NO_PHRASES)) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
+// Some(true) = pause, Some(false) = resume, for an exact match of a configured kill-switch phrase.
+fn killswitch_phrase(text: &str) -> Option<bool> {
+    let said = text.trim().to_lowercase();
+    let said = said.trim_end_matches(['.', ',', '!', '?']);
+    config::load()["killswitch_voice_phrases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.as_str())
+        .find(|p| p.trim().eq_ignore_ascii_case(said))
+        .map(|p| {
+            let p = p.to_lowercase();
+            !(p.contains("resume") || p.contains("back"))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_answers_classify_like_python() {
+        assert_eq!(yes_or_no("Yes, please."), Some(true));
+        assert_eq!(yes_or_no("go ahead"), Some(true));
+        assert_eq!(yes_or_no("Nope."), Some(false));
+        assert_eq!(yes_or_no("don't"), Some(false));
+        assert_eq!(yes_or_no("what's the weather"), None);
+    }
 }

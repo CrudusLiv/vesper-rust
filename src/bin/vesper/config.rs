@@ -12,6 +12,7 @@ pub fn load() -> Value {
             "delete_calendar_event"
         ],
         "pc_control_apps": {},
+        "killswitch_voice_phrases": ["stand down", "pause yourself", "resume duties"],
         "filesearch_roots": [],
         "filesearch_denylist": [
             ".env", ".ssh", "*.key", "*.pem", "*.pfx", "id_rsa", "credentials", "*.sqlite", "AppData"
@@ -31,4 +32,22 @@ pub fn load() -> Value {
 pub fn vault_dir(conf: &Value) -> Option<PathBuf> {
     let path = PathBuf::from(conf["vault_path"].as_str()?.trim());
     path.is_dir().then_some(path)
+}
+
+// Python Vesper's kill switch: a marker file, so the pause survives restarts and both apps agree.
+fn pause_marker() -> PathBuf {
+    crate::data_dir().join("killswitch.paused")
+}
+
+pub fn paused() -> bool {
+    pause_marker().exists()
+}
+
+pub fn set_paused(paused: bool) {
+    let marker = pause_marker();
+    let _ = if paused {
+        std::fs::write(&marker, "")
+    } else {
+        std::fs::remove_file(&marker)
+    };
 }

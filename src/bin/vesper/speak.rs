@@ -1,58 +1,264 @@
-use std::sync::mpsc::{self, Sender};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
+use crate::kokoro::Kokoro;
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use serde_json::Value;
+use windows::Win32::Media::Audio::{
+    IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume,
+    MMDeviceEnumerator, eConsole, eRender,
+};
 use windows::Win32::Media::Speech::{
     ISpVoice, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK, SpVoice,
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
-use windows::core::{HSTRING, PCWSTR};
+use windows::core::{HSTRING, Interface, PCWSTR};
+
+const KOKORO_RATE: u32 = 24_000;
 
 pub enum Say {
     Text(String),
     Stop,
 }
 
-// ponytail: Windows' built-in SAPI voice, zero extra crates; swap the engine here
-// (Chatterbox, Kokoro, ...) once the user picks one.
-pub fn spawn() -> Result<Sender<Say>, String> {
-    let (tx, rx) = mpsc::channel::<Say>();
-    let (ready_tx, ready_rx) = mpsc::channel();
-    // COM objects belong to the thread that created them, so the voice lives and dies here.
-    thread::spawn(move || {
-        let voice = match open_voice() {
-            Ok(voice) => {
-                let _ = ready_tx.send(Ok(()));
-                voice
-            }
-            Err(e) => {
-                let _ = ready_tx.send(Err(e));
-                return;
-            }
-        };
-        for say in rx {
-            let _ = unsafe {
-                match say {
-                    Say::Text(text) => voice.Speak(
-                        &HSTRING::from(speakable(&text)),
-                        (SPF_ASYNC.0 | SPF_IS_NOT_XML.0) as u32,
-                        None,
-                    ),
-                    Say::Stop => voice.Speak(PCWSTR::null(), SPF_PURGEBEFORESPEAK.0 as u32, None),
-                }
-            };
-        }
-    });
-    ready_rx.recv().map_err(|e| e.to_string())?.map(|()| tx)
+// True while audio is queued or playing; the orb shows a speaking state from it.
+pub static SPEAKING: AtomicBool = AtomicBool::new(false);
+
+enum Engine {
+    // Kokoro renders audio itself, so playback (and barge-in) goes through our own queue.
+    Kokoro { tts: Box<Kokoro>, player: Player },
+    // Fallback when the Kokoro model is missing or fails to load.
+    Sapi(ISpVoice),
+    // Neither works: replies still show in the window, they just aren't spoken.
+    Silent,
 }
 
-fn open_voice() -> Result<ISpVoice, String> {
-    unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED)
-            .ok()
+// Plays mono 24 kHz samples on the default output device; dropping queued samples stops speech.
+struct Player {
+    queue: Arc<Mutex<VecDeque<f32>>>,
+    rate: u32,
+    channels: usize,
+    _stream: cpal::Stream,
+}
+
+impl Player {
+    fn open() -> Result<Player, String> {
+        let device = cpal::default_host()
+            .default_output_device()
+            .ok_or("no speakers found")?;
+        let config = device.default_output_config().map_err(|e| e.to_string())?;
+        let (rate, channels) = (config.sample_rate(), usize::from(config.channels()));
+        let queue: Arc<Mutex<VecDeque<f32>>> = Arc::default();
+        let source = Arc::clone(&queue);
+        let stream = device
+            .build_output_stream(
+                config.config(),
+                move |out: &mut [f32], _: &_| {
+                    let mut queue = source.lock().unwrap();
+                    for sample in out.iter_mut() {
+                        *sample = queue.pop_front().unwrap_or(0.0);
+                    }
+                    SPEAKING.store(!queue.is_empty(), Ordering::Relaxed);
+                },
+                |_| {},
+                None,
+            )
             .map_err(|e| e.to_string())?;
-        CoCreateInstance(&SpVoice, None, CLSCTX_ALL).map_err(|e| e.to_string())
+        stream.play().map_err(|e| e.to_string())?;
+        Ok(Player {
+            queue,
+            rate,
+            channels,
+            _stream: stream,
+        })
+    }
+
+    fn push(&self, mono: &[f32]) {
+        let step = KOKORO_RATE as f64 / self.rate as f64;
+        let len = (mono.len() as f64 / step) as usize;
+        let mut queue = self.queue.lock().unwrap();
+        for i in 0..len {
+            let pos = i as f64 * step;
+            let j = pos as usize;
+            let next = mono.get(j + 1).copied().unwrap_or(mono[j]);
+            let sample = mono[j] + (next - mono[j]) * (pos - j as f64) as f32;
+            queue.extend(std::iter::repeat_n(sample, self.channels));
+        }
+        SPEAKING.store(!queue.is_empty(), Ordering::Relaxed);
+    }
+
+    fn stop(&self) {
+        self.queue.lock().unwrap().clear();
+        SPEAKING.store(false, Ordering::Relaxed);
+    }
+}
+
+fn kokoro_dir() -> std::path::PathBuf {
+    crate::data_dir().join("models").join("kokoro")
+}
+
+fn open_engine(conf: &Value) -> Engine {
+    let dir = kokoro_dir();
+    let model = ["model_quantized.onnx", "model.onnx"]
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|p| p.is_file());
+    let kokoro = model.and_then(|model| {
+        let wanted = conf["tts_kokoro_voice"].as_str().unwrap_or("bf_isabella");
+        let voice = if dir.join("voices").join(format!("{wanted}.bin")).is_file() {
+            wanted
+        } else {
+            "af_heart"
+        };
+        let tts = Box::new(Kokoro::load(&dir, &model, voice).ok()?);
+        let player = Player::open().ok()?;
+        Some(Engine::Kokoro { tts, player })
+    });
+    kokoro.unwrap_or_else(|| {
+        let sapi = unsafe { CoCreateInstance(&SpVoice, None, CLSCTX_ALL) };
+        sapi.map_or(Engine::Silent, Engine::Sapi)
+    })
+}
+
+pub fn spawn(conf: &Value) -> Result<Sender<Say>, String> {
+    let (tx, rx) = mpsc::channel::<Say>();
+    let conf = conf.clone();
+    // COM objects belong to the thread that created them, so the engine lives and dies here.
+    thread::spawn(move || {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let mut engine = open_engine(&conf);
+        let duck_ratio = conf["audio_duck_enabled"]
+            .as_bool()
+            .unwrap_or(false)
+            .then(|| {
+                (conf["audio_duck_percent"].as_f64().unwrap_or(25.0) / 100.0).clamp(0.0, 1.0) as f32
+            });
+        let mut ducked: Vec<(ISimpleAudioVolume, f32)> = Vec::new();
+        loop {
+            let first = match rx.recv_timeout(Duration::from_millis(150)) {
+                Ok(say) => say,
+                Err(RecvTimeoutError::Timeout) => {
+                    if !SPEAKING.load(Ordering::Relaxed) && !ducked.is_empty() {
+                        restore(std::mem::take(&mut ducked));
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
+            // Everything queued before the latest Stop is stale: the user talked over Vesper.
+            let mut batch = vec![first];
+            batch.extend(rx.try_iter());
+            if let Some(last_stop) = batch.iter().rposition(|s| matches!(s, Say::Stop)) {
+                batch.drain(..=last_stop);
+                stop(&engine);
+            }
+            for say in batch {
+                let Say::Text(text) = say else { continue };
+                let text = speakable(&text);
+                if text.is_empty() || crate::config::paused() {
+                    continue;
+                }
+                if let Some(ratio) = duck_ratio
+                    && ducked.is_empty()
+                {
+                    ducked = duck(ratio);
+                }
+                speak(&mut engine, &text);
+            }
+        }
+    });
+    Ok(tx)
+}
+
+fn speak(engine: &mut Engine, text: &str) {
+    match engine {
+        Engine::Kokoro { tts, player } => {
+            if let Ok(audio) = tts.synth(text) {
+                player.push(&audio);
+            }
+        }
+        Engine::Sapi(voice) => unsafe {
+            let _ = voice.Speak(
+                &HSTRING::from(text),
+                (SPF_ASYNC.0 | SPF_IS_NOT_XML.0) as u32,
+                None,
+            );
+        },
+        Engine::Silent => {}
+    }
+}
+
+fn stop(engine: &Engine) {
+    match engine {
+        Engine::Kokoro { player, .. } => player.stop(),
+        Engine::Sapi(voice) => unsafe {
+            let _ = voice.Speak(PCWSTR::null(), SPF_PURGEBEFORESPEAK.0 as u32, None);
+        },
+        Engine::Silent => {}
+    }
+}
+
+// Lowers every other app's audio session while Vesper talks (Python's audio_duck.py);
+// returns what to put back.
+fn duck(ratio: f32) -> Vec<(ISimpleAudioVolume, f32)> {
+    let own = std::process::id();
+    let mut ducked = Vec::new();
+    let sessions = unsafe {
+        let Ok(devices) =
+            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        else {
+            return ducked;
+        };
+        let Ok(speakers) = devices.GetDefaultAudioEndpoint(eRender, eConsole) else {
+            return ducked;
+        };
+        let Ok(manager) = speakers.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+            return ducked;
+        };
+        let Ok(sessions) = manager.GetSessionEnumerator() else {
+            return ducked;
+        };
+        sessions
+    };
+    let count = unsafe { sessions.GetCount() }.unwrap_or(0);
+    for i in 0..count {
+        unsafe {
+            let Ok(control) = sessions.GetSession(i) else {
+                continue;
+            };
+            let pid = control
+                .cast::<IAudioSessionControl2>()
+                .and_then(|c| c.GetProcessId())
+                .unwrap_or(0);
+            if pid == 0 || pid == own {
+                continue;
+            }
+            let Ok(volume) = control.cast::<ISimpleAudioVolume>() else {
+                continue;
+            };
+            if let Ok(original) = volume.GetMasterVolume()
+                && volume
+                    .SetMasterVolume(original * ratio, std::ptr::null())
+                    .is_ok()
+            {
+                ducked.push((volume, original));
+            }
+        }
+    }
+    ducked
+}
+
+fn restore(ducked: Vec<(ISimpleAudioVolume, f32)>) {
+    for (volume, original) in ducked {
+        let _ = unsafe { volume.SetMasterVolume(original, std::ptr::null()) };
     }
 }
 

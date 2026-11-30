@@ -94,6 +94,7 @@ fn ask_app(name: &str, args: &Value) -> Result<(), String> {
         .as_deref()
     {
         Some("approved") => Ok(()),
+        Some("paused") => Err("[blocked — Vesper is paused; do not retry until resumed]".into()),
         Some("timeout") => {
             Err("[denied — confirmation timed out; do not retry, mention it needs approval]".into())
         }
