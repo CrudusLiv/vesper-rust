@@ -7,8 +7,6 @@ use std::thread;
 
 use serde_json::{Value, json};
 
-use crate::tools;
-
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, PartialEq)]
@@ -92,17 +90,9 @@ impl Brain {
             .args(["--setting-sources", "project", "--strict-mcp-config"])
             .args(["--mcp-config", mcp_config])
             .args(["--tools", "WebSearch"])
-            // Gated tools still ask the user (Rust: the app's approval card; Python: its own
-            // dialog) and deny on timeout; pre-approving here only skips the CLI's prompt.
-            .args([
-                "--allowedTools",
-                "WebSearch",
-                "mcp__vesper__*",
-                "mcp__py__*",
-            ])
-            // A tool ported to Rust hides its Python twin, so the brain can't pick the old one.
-            .arg("--disallowedTools")
-            .args(tools::names().map(|t| format!("mcp__py__{t}_tool")))
+            // Gated tools still ask through the app's approval card and deny on timeout;
+            // pre-approving here only skips the CLI's own prompt.
+            .args(["--allowedTools", "WebSearch", "mcp__vesper__*"])
             .arg("--system-prompt-file")
             .arg(&system_file)
             .current_dir(cwd)

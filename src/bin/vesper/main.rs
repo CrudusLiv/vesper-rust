@@ -6,6 +6,7 @@ mod context;
 mod embed;
 mod files;
 mod finance;
+mod google;
 mod mcp;
 mod pc;
 mod search;
@@ -156,17 +157,11 @@ impl App {
         .unwrap_or(0);
 
         let me = std::env::current_exe().unwrap_or_else(|_| "vesper.exe".into());
-        // ponytail: tools not ported yet still come from Python Vesper's MCP server ("py").
         let mcp = json!({ "mcpServers": {
             "vesper": {
                 "command": me,
                 "args": ["--mcp"],
                 "env": { "VESPER_APPROVE_PORT": approve_port.to_string() },
-            },
-            "py": {
-                "command": "python",
-                "args": ["-m", "voice.mcp_server"],
-                "env": { "PYTHONPATH": PYTHON_VESPER },
             },
         }});
         let ctx = cc.egui_ctx.clone();

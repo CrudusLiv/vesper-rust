@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 pub fn load() -> Value {
     let mut conf = json!({
         "requires_confirmation": [
-            "remember_fact", "create_note", "append_note", "forget_fact", "create_calendar_event"
+            "remember_fact", "create_note", "append_note", "forget_fact", "create_calendar_event",
+            // Not in Python's default list, but deleting calendar data deserves a confirm.
+            "delete_calendar_event"
         ],
         "pc_control_apps": {},
         "filesearch_roots": [],

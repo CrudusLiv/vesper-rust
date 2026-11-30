@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::finance::{self, Stamp};
-use crate::{files, pc, search, vault};
+use crate::{files, google, pc, search, vault};
 
 const NO_VAULT_MEMORY: &str = "No vault configured — set vault_path in settings to enable memory.";
 const NO_VAULT_NOTES: &str = "No vault configured — set vault_path in settings to enable notes.";
@@ -118,6 +118,54 @@ const SPECS: &[Spec] = &[
         args: &[("name", "string", true)],
     },
     Spec {
+        name: "upcoming_events",
+        description: "Fetch upcoming Google Calendar events.",
+        args: &[("days", "integer", false)],
+    },
+    Spec {
+        name: "create_calendar_event",
+        description: "Create an all-day Google Calendar event. Requires user confirmation. date is YYYY-MM-DD.",
+        args: &[
+            ("title", "string", true),
+            ("date", "string", true),
+            ("description", "string", false),
+        ],
+    },
+    Spec {
+        name: "delete_calendar_event",
+        description: "Delete a Google Calendar event by exact title and date (YYYY-MM-DD). Requires user confirmation.",
+        args: &[("title", "string", true), ("date", "string", true)],
+    },
+    Spec {
+        name: "upcoming_reminders",
+        description: "Fetch upcoming Google Calendar reminders (Tasks API).",
+        args: &[("days", "integer", false)],
+    },
+    Spec {
+        name: "create_reminder",
+        description: "Create a Google Calendar reminder. date is YYYY-MM-DD.",
+        args: &[
+            ("title", "string", true),
+            ("date", "string", true),
+            ("description", "string", false),
+        ],
+    },
+    Spec {
+        name: "complete_reminder",
+        description: "Mark a reminder done by title. Stops the heartbeat's repeating nag for it.",
+        args: &[("title", "string", true)],
+    },
+    Spec {
+        name: "triage_inbox",
+        description: "Check email inbox for urgent messages.",
+        args: &[("days", "integer", false)],
+    },
+    Spec {
+        name: "filter_subscriptions",
+        description: "Identify newsletter/subscription emails.",
+        args: &[("days", "integer", false)],
+    },
+    Spec {
         name: "find_files",
         description: "Find files by name across the configured search roots. Read-only. name_glob like \"*.pdf\" or \"resume*\".",
         args: &[("name_glob", "string", true), ("limit", "integer", false)],
@@ -132,11 +180,6 @@ const SPECS: &[Spec] = &[
         ],
     },
 ];
-
-// Ported tool names; their Python twins are hidden from the brain (see brain.rs).
-pub fn names() -> impl Iterator<Item = &'static str> {
-    SPECS.iter().map(|s| s.name)
-}
 
 pub fn list() -> Value {
     SPECS
@@ -189,6 +232,7 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<Str
         approve(name, args)?;
     }
 
+    let days = |default: i64| number(args, "days").map_or(default, |n| n.clamp(1.0, 60.0) as i64);
     let limit = |default: usize| number(args, "limit").map_or(default, |n| n.max(1.0) as usize);
     let in_vault = |missing: &str, run: &dyn Fn(&Path) -> String| {
         Ok(ctx.vault.as_deref().map_or(missing.to_string(), run))
@@ -244,6 +288,25 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<Str
                 &ctx.now,
             )
         }
+        "upcoming_events" => Ok(google::upcoming_events(days(7))),
+        "create_calendar_event" => Ok(google::create_event(
+            text(args, "title"),
+            text(args, "date"),
+            text(args, "description"),
+        )),
+        "delete_calendar_event" => Ok(google::delete_event(
+            text(args, "title"),
+            text(args, "date"),
+        )),
+        "upcoming_reminders" => Ok(google::upcoming_reminders(days(7))),
+        "create_reminder" => Ok(google::create_reminder(
+            text(args, "title"),
+            text(args, "date"),
+            text(args, "description"),
+        )),
+        "complete_reminder" => Ok(google::complete_reminder(text(args, "title"))),
+        "triage_inbox" => Ok(google::triage_inbox(days(3))),
+        "filter_subscriptions" => Ok(google::filter_subscriptions(days(3))),
         "media_control" => Ok(pc::media_control(text(args, "action"))),
         "set_volume" => pc::set_volume(number(args, "level").unwrap_or_default() as i64),
         "launch_app" => Ok(pc::launch_app(&ctx.conf, text(args, "name"))),
