@@ -1,21 +1,18 @@
-#![windows_subsystem = "windows"]
-
 use std::error::Error;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use rusqlite::{Connection, params};
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
+use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
-    CreateMutexW, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    QueryFullProcessImageNameW,
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
 };
-use windows::core::{PWSTR, w};
+use windows::core::PWSTR;
 
 const IDLE_THRESHOLD_MS: u32 = 120_000;
 const SKIP_EXES: &[&str] = &[
@@ -180,19 +177,14 @@ fn insert(db: &Connection, e: &Event) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
-    // Held for the life of the process; a second copy would write duplicate rows.
-    let _instance = unsafe { CreateMutexW(None, true, w!("Local\\vesper-sense"))? };
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        return Ok(());
-    }
-
-    let db = open_db()?;
+// Runs on its own thread; String because Box<dyn Error> can't cross threads.
+pub fn run() -> Result<(), String> {
+    let db = open_db().map_err(|e| e.to_string())?;
     let mut tracker = Tracker::default();
     loop {
         let (now, last_input) = ticks();
         for event in tracker.step(foreground(), now, last_input) {
-            insert(&db, &event)?;
+            insert(&db, &event).map_err(|e| e.to_string())?;
         }
         std::thread::sleep(Duration::from_secs(1));
     }
