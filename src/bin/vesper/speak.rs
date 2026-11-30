@@ -32,7 +32,15 @@ pub static SPEAKING: AtomicBool = AtomicBool::new(false);
 
 enum Engine {
     // Kokoro renders audio itself, so playback (and barge-in) goes through our own queue.
-    Kokoro { tts: Box<Kokoro>, player: Player },
+    // The user's cloned voice (Python Vesper's default engine), run as a worker process.
+    Chatterbox {
+        tts: Box<crate::chatterbox::Chatterbox>,
+        player: Player,
+    },
+    Kokoro {
+        tts: Box<Kokoro>,
+        player: Player,
+    },
     // Fallback when the Kokoro model is missing or fails to load.
     Sapi(ISpVoice),
     // Neither works: replies still show in the window, they just aren't spoken.
@@ -79,8 +87,8 @@ impl Player {
         })
     }
 
-    fn push(&self, mono: &[f32]) {
-        let step = KOKORO_RATE as f64 / self.rate as f64;
+    fn push(&self, mono: &[f32], source_rate: u32) {
+        let step = source_rate as f64 / self.rate as f64;
         let len = (mono.len() as f64 / step) as usize;
         let mut queue = self.queue.lock().unwrap();
         for i in 0..len {
@@ -109,6 +117,19 @@ fn open_engine(conf: &Value) -> Engine {
         .iter()
         .map(|name| dir.join(name))
         .find(|p| p.is_file());
+    if conf["tts_engine"].as_str().unwrap_or("chatterbox") == "chatterbox" {
+        let device = conf["tts_chatterbox_device"].as_str().unwrap_or("cuda");
+        let voice = conf["tts_chatterbox_voice_path"].as_str().unwrap_or("");
+        if let (Ok(tts), Ok(player)) = (
+            crate::chatterbox::Chatterbox::start(device, voice),
+            Player::open(),
+        ) {
+            return Engine::Chatterbox {
+                tts: Box::new(tts),
+                player,
+            };
+        }
+    }
     let kokoro = model.and_then(|model| {
         let wanted = conf["tts_kokoro_voice"].as_str().unwrap_or("bf_isabella");
         let voice = if dir.join("voices").join(format!("{wanted}.bin")).is_file() {
@@ -180,9 +201,14 @@ pub fn spawn(conf: &Value) -> Result<Sender<Say>, String> {
 
 fn speak(engine: &mut Engine, text: &str) {
     match engine {
+        Engine::Chatterbox { tts, player } => {
+            if let Ok(audio) = tts.synth(text) {
+                player.push(&audio, tts.rate);
+            }
+        }
         Engine::Kokoro { tts, player } => {
             if let Ok(audio) = tts.synth(text) {
-                player.push(&audio);
+                player.push(&audio, KOKORO_RATE);
             }
         }
         Engine::Sapi(voice) => unsafe {
@@ -198,7 +224,7 @@ fn speak(engine: &mut Engine, text: &str) {
 
 fn stop(engine: &Engine) {
     match engine {
-        Engine::Kokoro { player, .. } => player.stop(),
+        Engine::Kokoro { player, .. } | Engine::Chatterbox { player, .. } => player.stop(),
         Engine::Sapi(voice) => unsafe {
             let _ = voice.Speak(PCWSTR::null(), SPF_PURGEBEFORESPEAK.0 as u32, None);
         },

@@ -1,0 +1,4304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Vesper</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root {
+    --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+    --dur-panel: 620ms;
+    --dur-item: 550ms;
+    --dur-soft: 320ms;
+    --radius-lg: 14px;
+    --radius-md: 10px;
+    --radius-sm: 6px;
+    --glass-bg: rgba(13, 12, 20, 0.9);
+    --glass-bg-raise: rgba(14, 13, 20, 0.96);
+    --glass-border: rgba(255, 255, 255, 0.08);
+    --glass-blur: 0px;
+    /* SOUL-canon tokens — near-black, steel, muted purple, yellow-green accent */
+    --bg: #06060a;
+    --bg-raise: #0c0c12;
+    --line: #3a3d46;
+    --line-dim: #22242c;
+    --core: #6a4fc8;
+    --core-dim: #2a1f55;
+    --accent: #c8e64c;
+    --danger: #e6564c;
+    /* connection status gets its own color family — deliberately far from
+       silver/red/purple so OFFLINE is never mistaken for thinking-mode red */
+    --conn-online: #2fd8c4;
+    --conn-offline: #e0a52c;
+    /* text tiers — each contrast-checked (WCAG relative luminance) against
+       --bg; see tests/test_orb_ui_contrast.py. --text-faint may only be
+       used at --fs-2xs or larger. */
+    --text: #e4e6f0;
+    --text-dim: #9096a8;
+    --text-faint: #7a8078;
+    /* type families — bundled locally under voice/static/fonts/, no
+       runtime network dependency (same convention as three.min.js) */
+    --font-mono: 'Cascadia Mono', 'IBM Plex Mono', Consolas, monospace;
+    --font-sans: 'Segoe UI Variable Display', 'Segoe UI Variable', 'Segoe UI', 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+    /* type scale — nothing in the UI goes below --fs-2xs */
+    --fs-2xs: 11px;
+    --fs-xs: 12px;
+    --fs-sm: 13px;
+    --fs-base: 15px;
+    --fs-md: 17px;
+    --fs-lg: 22px;
+    /* letter-spacing scale */
+    --track-label: 0.08em;
+    --track-none: 0;
+    /* card-grouping spacing scale */
+    --gap-tight: 8px;
+    --gap-base: 16px;
+    --gap-loose: 20px;
+    --gap-section: 10px;
+    /* live mode color (JS writes these every frame as the orb cross-fades
+       between default/listening/thinking/speaking) — everything below that's
+       meant to "feel like the same system" as the orb reads off these three numbers */
+    --mode-r: 220; --mode-g: 232; --mode-b: 255;
+  }
+
+  @font-face {
+    font-family: 'IBM Plex Mono'; font-style: normal; font-weight: 400; font-display: swap;
+    src: url('/static/fonts/IBMPlexMono-Regular.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'IBM Plex Mono'; font-style: normal; font-weight: 500; font-display: swap;
+    src: url('/static/fonts/IBMPlexMono-Medium.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'IBM Plex Mono'; font-style: normal; font-weight: 600; font-display: swap;
+    src: url('/static/fonts/IBMPlexMono-SemiBold.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'IBM Plex Mono'; font-style: normal; font-weight: 700; font-display: swap;
+    src: url('/static/fonts/IBMPlexMono-Bold.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'IBM Plex Sans'; font-style: normal; font-weight: 400; font-display: swap;
+    src: url('/static/fonts/IBMPlexSans-Regular.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'IBM Plex Sans'; font-style: normal; font-weight: 500; font-display: swap;
+    src: url('/static/fonts/IBMPlexSans-Medium.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'IBM Plex Sans'; font-style: normal; font-weight: 600; font-display: swap;
+    src: url('/static/fonts/IBMPlexSans-SemiBold.woff2') format('woff2');
+  }
+  body {
+    width: 100vw; height: 100vh; overflow: hidden;
+    background: radial-gradient(ellipse at center, #0d0d15 0%, #07070b 100%);
+    font-family: var(--font-sans);
+  }
+  canvas { display: block; position: fixed; inset: 0; }
+  #starfield { z-index: 0; pointer-events: none; }
+  /* ambient wash: a soft full-screen glow tinted with the orb's current mode
+     color (silver default / yellow-green listening / red thinking / purple
+     speaking) so the room itself feels like it's lit by her, not just the
+     ball in the middle */
+  #mode-wash {
+    position: fixed; inset: 0; z-index: 0; pointer-events: none;
+    background: radial-gradient(ellipse at 50% 42%,
+      rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.22), transparent 64%);
+  }
+  #vesper-canvas {
+    z-index: 1;
+    transition: transform var(--dur-panel) var(--ease-soft), opacity var(--dur-panel) var(--ease-soft);
+    transform-origin: 100% 100%;
+  }
+  body.orb-docked #vesper-canvas { transform: scale(0.22); opacity: 0.62; }
+  @media (prefers-reduced-motion: reduce) {
+    #vesper-canvas { transition: none; }
+  }
+
+  /* ── HUD labels ───────────────────────────────────── */
+  #name {
+    position: fixed; top: 28px; left: 50%; transform: translateX(-50%);
+    font-size: 11px; letter-spacing: 7px; color: #7264b8;
+    text-transform: uppercase; pointer-events: none;
+    font-weight: 500;
+  }
+
+  /* ── Text input bar ───────────────────────────────── */
+  #input-bar {
+    position: fixed; bottom: 0; left: 50%; transform: translateX(-50%);
+    width: min(520px, 90vw); padding: 10px 0 18px 0;
+    display: flex; gap: 8px; align-items: center;
+    /* The three.js <canvas> is position:fixed;inset:0 and gets appended to
+       the DOM (and thus painted) after this static markup, so without an
+       explicit z-index it sits on top and swallows every click meant for
+       the input box. */
+    z-index: 8;
+  }
+  #input-text {
+    flex: 1; background: rgba(10, 10, 26, 0.92); border: 1px solid #30306a;
+    border-radius: 22px; padding: 10px 18px;
+    color: #c8c8ec; font-family: inherit;
+    font-size: 14px; letter-spacing: 0.2px; outline: none;
+    transition: border-color var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft);
+  }
+  #send-btn {
+    background: rgba(16, 16, 44, 0.92); border: 1px solid #30306a;
+    border-radius: 50%; width: 38px; height: 38px; flex-shrink: 0;
+    cursor: pointer; color: #7878b8; font-size: 15px;
+    display: flex; align-items: center; justify-content: center;
+    transition: border-color var(--dur-soft) var(--ease-soft), color var(--dur-soft) var(--ease-soft),
+      background var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft);
+  }
+  /* ── Edge tab trigger (replaces hamburger) ────────── */
+  #panel-edge {
+    position: fixed; top: 50%; right: 0;
+    transform: translateY(-50%);
+    width: 22px; height: 64px;
+    background: rgba(16,14,44,0.88); border: 1px solid #2e2e68;
+    border-right: none; border-radius: 8px 0 0 8px;
+    cursor: pointer; z-index: 15;
+    display: flex; align-items: center; justify-content: center;
+    color: #5858a0; font-size: 13px;
+    transition: color 0.2s, background 0.2s, border-color 0.2s;
+  }
+  #panel-edge:hover { color: #aa88ff; background: rgba(100,60,200,0.2); border-color: #5544aa; }
+  #panel-edge.hidden { opacity: 0; pointer-events: none; }
+
+  /* ── Side panel (drawer) ──────────────────────────── */
+  #side-panel {
+    position: fixed; top: 0; right: -400px; width: 380px; height: 100vh;
+    background: rgba(8, 8, 22, 0.97); border-left: 1px solid #24244e;
+    transition: right 0.28s cubic-bezier(0.4,0,0.2,1); z-index: 20;
+    display: flex; flex-direction: column;
+    }
+  #side-panel.open { right: 0; }
+
+  /* ── Panel header ─────────────────────────────────── */
+  #panel-header {
+    display: flex; align-items: flex-end; justify-content: space-between;
+    padding: 52px 14px 0 14px;
+    flex-shrink: 0;
+  }
+
+  /* ── Tab rail ─────────────────────────────────────── */
+  #tab-rail {
+    display: flex; gap: 3px; flex: 1;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 12px; padding: 4px;
+  }
+  .ptab {
+    flex: 1; padding: 7px 0; background: none; border: 1px solid transparent;
+    border-radius: 9px;
+    color: #5a5a92; font-family: inherit;
+    font-size: 9px; letter-spacing: 0.5px; text-transform: uppercase;
+    cursor: pointer; transition: color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft), border-color var(--dur-soft) var(--ease-soft);
+    font-weight: 500;
+  }
+  .ptab:hover:not(.active) { color: #9090cc; background: rgba(255,255,255,0.05); }
+
+  /* ── Close button ─────────────────────────────────── */
+  #panel-close {
+    width: 30px; height: 30px; background: none; border: none; flex-shrink: 0;
+    color: #5858a0; cursor: pointer; font-size: 20px; line-height: 1;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 8px; transition: color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft);
+    margin-left: 8px; margin-bottom: 1px;
+  }
+  #panel-close:hover { color: #d0c8ff; background: rgba(255,255,255,0.08); }
+
+  /* Divider below tabs */
+  #tab-divider { height: 1px; background: #1c1c42; margin: 12px 0 0; flex-shrink: 0; }
+
+  .ptab-content {
+    display: none; flex: 1; overflow-y: auto; padding: 16px 16px 20px;
+    flex-direction: column; gap: 12px;
+    scrollbar-width: thin; scrollbar-color: #2e2e60 transparent;
+  }
+  .ptab-content.active { display: flex; }
+
+  /* ── Search bar (Finance + Study) ────────────────── */
+  .search-bar {
+    display: flex; align-items: center;
+    background: rgba(14,14,34,0.9); border: 1px solid #28285a;
+    border-radius: 24px; overflow: hidden; transition: border-color var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft);
+  }
+  .search-bar:focus-within {
+    border-color: #7755cc;
+    box-shadow: 0 0 0 3px rgba(119,85,204,0.1);
+  }
+  .search-bar input {
+    flex: 1; background: none; border: none; outline: none;
+    padding: 10px 16px; color: #c0c0e8;
+    font-family: inherit; font-size: 13px;
+  }
+  .search-bar input::placeholder { color: #464666; }
+  .search-bar-btn {
+    background: none; border: none; border-left: 1px solid #28285a;
+    padding: 0 16px; height: 40px; cursor: pointer; white-space: nowrap;
+    color: #9090c8; font-family: inherit;
+    font-size: 12px; letter-spacing: 0.3px; font-weight: 500;
+    transition: color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft);
+  }
+  .search-bar-btn:hover { color: #c8b4ff; background: rgba(119,85,204,0.14); }
+
+  /* Pill button */
+  .pill-btn {
+    padding: 7px 16px; background: rgba(18,18,48,0.9);
+    border: 1px solid #2c2c60; border-radius: 20px;
+    color: #8888c4; font-family: inherit;
+    font-size: 12px; letter-spacing: 0.3px; white-space: nowrap; font-weight: 500;
+    cursor: pointer; transition: border-color var(--dur-soft) var(--ease-soft), color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft);
+  }
+  .pill-btn:hover {
+    border-color: #7755cc; color: #c8b4ff;
+    background: rgba(119,85,204,0.14);
+    box-shadow: 0 0 10px rgba(119,85,204,0.15);
+  }
+  .pill-btn:active { background: rgba(119,85,204,0.24); }
+
+  .panel-output {
+    font-size: 13px; color: #a4a4cc; line-height: 1.75;
+    white-space: pre-wrap; word-break: break-word; margin-top: 4px;
+  }
+
+  /* ── Panel rows ───────────────────────────────────── */
+  .panel-row {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 14px 0; border-bottom: 1px solid #141438;
+  }
+  .panel-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .panel-row-header {
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .panel-row-label {
+    font-size: 10px; letter-spacing: 2px; text-transform: uppercase;
+    color: #6868a4; font-weight: 600;
+  }
+
+  /* ── Notice badge on edge tab ─────────────────── */
+  #notice-badge {
+    position: absolute; top: 5px; right: 3px;
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #cc3355; pointer-events: none; display: none;
+  }
+  #notice-badge.visible { display: block; }
+
+  /* ── Chat history ──────────────────────────────── */
+  #chat-history { display: flex; flex-direction: column; gap: 8px; }
+  .chat-bubble {
+    max-width: 88%; padding: 9px 13px; border-radius: 14px;
+    font-size: 13px; line-height: 1.6; word-break: break-word;
+  }
+  .chat-bubble.user {
+    background: rgba(110,70,210,0.22); align-self: flex-end;
+    color: #c4b4ff; border: 1px solid rgba(130,90,230,0.2);
+  }
+  .chat-bubble.assistant {
+    background: rgba(255,255,255,0.05); align-self: flex-start;
+    color: #b0b0d4; border: 1px solid rgba(255,255,255,0.07);
+  }
+  .bubble-time { font-size: 10px; color: #40406a; margin-top: 4px; display: block; }
+  .chat-empty, .notices-empty {
+    font-size: 12px; color: #404068; text-align: center;
+    letter-spacing: 1px; margin-top: 24px;
+  }
+
+  /* ── Notices feed ──────────────────────────────── */
+  .notice-entry {
+    padding: 10px 12px; border-radius: 10px; border-left: 3px solid #28285a;
+    background: rgba(255,255,255,0.03);
+    font-size: 12px; color: #8888c0; line-height: 1.65; word-break: break-word;
+    margin-bottom: var(--gap-section);
+    animation: driftIn var(--dur-item) var(--ease-soft) both;
+  }
+  .notice-entry.unread { border-left-color: #7755cc; color: #b0b0d4; }
+  .notice-entry.urgent { border-left-color: #cc3355; }
+  .notice-time { font-size: 10px; color: #404068; display: block; margin-bottom: 4px; }
+
+  /* ── Spinner ───────────────────────────────────── */
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spin-inline {
+    display: inline-block; width: 10px; height: 10px;
+    border: 2px solid rgba(119,85,204,0.25); border-top-color: #9977dd;
+    border-radius: 50%; animation: spin 0.65s linear infinite;
+    vertical-align: middle; margin-left: 4px;
+  }
+
+  /* ── HUD clock ─────────────────────────────────── */
+  #hud-clock {
+    position: fixed; top: 18px; right: 56px;
+    text-align: right; pointer-events: none; z-index: 5;
+  }
+  #clock-time {
+    font-size: 22px; color: #6655aa; letter-spacing: 2px;
+    font-weight: 300; font-variant-numeric: tabular-nums;
+  }
+  #clock-date {
+    font-size: var(--fs-2xs); color: var(--text-faint); letter-spacing: var(--track-label);
+    text-transform: uppercase; margin-top: 3px;
+  }
+
+  /* ── Calendar events ────────────────────────────── */
+  .cal-event {
+    padding: 10px 12px; border-radius: 10px; border-left: 3px solid #3344aa;
+    background: rgba(255,255,255,0.03); margin-bottom: var(--gap-section);
+    font-size: 12px; color: #8888c0; line-height: 1.5; word-break: break-word;
+    animation: driftIn var(--dur-item) var(--ease-soft) both;
+  }
+  .cal-event-time { font-size: 10px; color: #404080; display: block; margin-bottom: 3px; }
+  .cal-event-title { color: #a0a0cc; }
+
+  /* ── Calendar grid (month / week) ────────────────── */
+  .cal-period { font-size: var(--fs-xs); color: var(--text-dim); text-align: center;
+    margin-bottom: 8px; letter-spacing: .04em; }
+  .cal-grid-month, .cal-grid-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+  .cal-dow { font-size: var(--fs-2xs); color: var(--text-faint); text-align: center;
+    padding: 2px 0 4px; text-transform: uppercase; letter-spacing: .08em; }
+  .cal-cell { min-height: 78px; background: rgba(255,255,255,0.02); border-radius: var(--radius-sm);
+    padding: 4px 5px; cursor: pointer; border: 1px solid transparent; overflow: hidden; }
+  .cal-cell:hover { border-color: var(--line-dim); }
+  .cal-cell.dim { opacity: .4; }
+  .cal-cell.today { border-color: var(--core); }
+  .cal-cell.sel { border-color: var(--accent); }
+  .cal-cell-num { font-size: var(--fs-2xs); color: var(--text-dim); display: block; margin-bottom: 3px; }
+  .cal-cell.today .cal-cell-num { color: var(--text); }
+  .cal-chip { font-size: var(--fs-2xs); line-height: 1.4; color: var(--text); background: var(--core-dim);
+    border-radius: 3px; padding: 1px 4px; margin-bottom: 2px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+  .cal-chip.allday { background: rgba(200, 230, 76, 0.14); }
+  .cal-more { font-size: var(--fs-2xs); color: var(--text-faint); padding-left: 4px; }
+  .cal-wcol { min-height: 120px; background: rgba(255,255,255,0.02); border-radius: var(--radius-sm);
+    padding: 5px; cursor: pointer; border: 1px solid transparent; }
+  .cal-wcol:hover { border-color: var(--line-dim); }
+  .cal-wcol.today { border-color: var(--core); }
+  .cal-wcol.sel { border-color: var(--accent); }
+  .cal-wcol-head { font-size: var(--fs-2xs); color: var(--text-faint); text-align: center; margin-bottom: 4px; }
+  .cal-wcol-head b { display: block; color: var(--text-dim); font-size: var(--fs-xs); }
+  .cal-wcol.today .cal-wcol-head b { color: var(--text); }
+  .cal-wchip { font-size: var(--fs-2xs); line-height: 1.4; color: var(--text); background: var(--core-dim);
+    border-radius: 3px; padding: 1px 4px; margin-bottom: 2px; }
+  .cal-daydetail { margin-top: 10px; padding: 9px 11px; background: rgba(255,255,255,0.02);
+    border-radius: var(--radius-sm); border-left: 2px solid var(--accent); }
+  .cal-daydetail h4 { font-size: var(--fs-xs); color: var(--text); margin: 0 0 5px; }
+  .cal-daydetail .row { font-size: var(--fs-2xs); color: var(--text-dim); margin-bottom: 3px; }
+  .cal-daydetail .row b { color: var(--text); }
+
+  /* ── Settings panel ─────────────────────────────── */
+  .settings-field-label {
+    font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase;
+    color: #6868a4; font-weight: 600; margin-bottom: 5px;
+  }
+  .settings-input, .settings-select {
+    width: 100%; background: rgba(14,14,34,0.9); border: 1px solid #28285a;
+    border-radius: 8px; padding: 8px 12px; color: #c0c0e8;
+    font-family: inherit; font-size: 13px; outline: none;
+    transition: border-color var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft);
+  }
+  .settings-input:focus, .settings-select:focus {
+    border-color: #7755cc; box-shadow: 0 0 0 2px rgba(119,85,204,0.12);
+  }
+  .settings-select option { background: #0d0d22; }
+  .settings-save-hint {
+    font-size: 10px; color: #3d3d6a; margin-top: 3px; letter-spacing: 0.5px;
+    height: 14px; transition: color var(--dur-soft) var(--ease-soft);
+  }
+  .settings-save-hint.saved { color: #66cc44; }
+  .app-icon { width: 16px; height: 16px; flex-shrink: 0; border-radius: 3px; object-fit: contain; }
+
+  /* Config accordion: each section is a soft card (not a hairline-separated
+     row) so the settings list reads as grouped panels, with an open-state
+     accent tint and a pill chevron. */
+  .acc-section {
+    margin-bottom: 10px; border-radius: var(--radius-md);
+    border: 1px solid var(--glass-border); background: rgba(255,255,255,0.02);
+    overflow: hidden;
+    transition: border-color var(--dur-soft) var(--ease-soft),
+      background var(--dur-soft) var(--ease-soft);
+  }
+  .acc-section:hover { border-color: rgba(106,79,200,0.32); }
+  .acc-section:has(.acc-head.open) {
+    background: rgba(106,79,200,0.05); border-color: rgba(106,79,200,0.40);
+  }
+  .acc-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 16px; cursor: pointer; user-select: none;
+  }
+  .acc-head:hover { background: rgba(255,255,255,0.03); }
+  .acc-name {
+    font-size: var(--fs-xs); letter-spacing: var(--track-label); text-transform: uppercase;
+    color: #a0a0cc; font-weight: 600;
+    transition: color var(--dur-soft) var(--ease-soft);
+  }
+  .acc-head.open .acc-name { color: #c6bcf0; }
+  .acc-chev {
+    color: var(--accent); font-size: 11px; line-height: 1;
+    width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 999px; border: 1px solid transparent;
+    transition: transform 0.2s var(--ease-soft), background var(--dur-soft) var(--ease-soft),
+      border-color var(--dur-soft) var(--ease-soft);
+  }
+  .acc-head.open .acc-chev {
+    transform: rotate(90deg);
+    background: rgba(200,230,76,0.08); border-color: rgba(200,230,76,0.30);
+  }
+  .acc-body { display: none; padding: 2px 16px 16px; }
+  .acc-body.open { display: block; }
+
+  /* ── Apps panel ──────────────────────────────────── */
+  .apps-col-list {
+    overflow-y: auto; max-height: 260px;
+    display: flex; flex-direction: column; gap: var(--gap-section);
+  }
+  .app-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.03);
+    border: 1px solid #1c1c42;
+    animation: driftIn var(--dur-item) var(--ease-soft) both;
+  }
+  .app-row-name {
+    font-size: 12px; color: #a0a0cc; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; flex: 1;
+  }
+  .app-row .pill-btn { padding: 4px 10px; font-size: 10px; flex-shrink: 0; }
+  .app-alias-input {
+    width: 70px; background: rgba(14,14,34,0.9); border: 1px solid #28285a;
+    border-radius: 6px; padding: 4px 8px; color: #c0c0e8; font-family: inherit;
+    font-size: 11px; outline: none; flex-shrink: 0;
+  }
+
+  /* ── Shared chip style (Activity awareness, Job alerts) ──────────── */
+  .profile-chip {
+    display: inline-block; font-size: var(--fs-xs); color: var(--text);
+    background: rgba(106,79,200,0.16); border: 1px solid var(--line-dim);
+    border-radius: 999px; padding: 2px 8px; margin: 2px 4px 0 0;
+  }
+
+/* SOUL-canon chrome — mechanical console around the orb. Tokens live in
+   the :root block above; everything below is layout/behavior on top. */
+/* faint scanline field — restrained, disabled under reduced motion */
+body::after {
+  content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 4;
+  background: repeating-linear-gradient(to bottom,
+    transparent 0 2px, rgba(255,255,255,0.012) 2px 3px);
+}
+@media (prefers-reduced-motion: reduce) { body::after { display: none; } }
+
+/* wordmark + status readouts go mono — instrument labels, not prose */
+#name { font-family: var(--font-mono); color: #9ba0b0; letter-spacing: 10px; }
+#clock-time { font-family: var(--font-mono); }
+#clock-date { font-family: var(--font-mono); }
+
+/* input bar: rectangular, hairline steel — console, not chat app */
+#input-text {
+  border-radius: 6px; background: rgba(10,10,16,0.92);
+  border: 1px solid var(--line-dim); font-family: var(--font-mono);
+  font-size: 13px; color: var(--text);
+}
+#input-text:focus { border-color: var(--core); box-shadow: 0 0 0 3px rgba(106,79,200,0.10); }
+#input-text::placeholder { color: var(--text-faint); }
+#send-btn {
+  border-radius: 6px; border: 1px solid var(--line-dim);
+  background: rgba(14,14,22,0.92); color: var(--text-dim);
+}
+#send-btn:hover {
+  border-color: var(--core); color: #b9a5f5;
+  background: rgba(106,79,200,0.15); box-shadow: none;
+}
+
+/* drawer chrome: glass surface, accent only on the active tab */
+#panel-edge {
+  background: var(--glass-bg-raise); border-color: var(--glass-border);
+  color: var(--text-dim); border-radius: var(--radius-md);
+  backdrop-filter: blur(var(--glass-blur)); -webkit-backdrop-filter: blur(var(--glass-blur));
+  transition: color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft),
+    border-color var(--dur-soft) var(--ease-soft), transform var(--dur-soft) var(--ease-soft);
+}
+#panel-edge:hover { color: var(--accent); background: rgba(200,230,76,0.10); border-color: #4a4f3a; transform: translateY(-1px); }
+#side-panel { background: var(--glass-bg-raise); border-left: 1px solid var(--glass-border); }
+#tab-rail { background: rgba(255,255,255,0.04); border: 1px solid var(--glass-border); border-radius: var(--radius-md);
+}
+.ptab { border-radius: var(--radius-sm); font-family: var(--font-mono); letter-spacing: 0.08em; }
+.ptab.active {
+  color: rgb(var(--mode-r), var(--mode-g), var(--mode-b)) !important;
+  border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.55) !important;
+  background: rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.12) !important;
+}
+#notice-badge { background: rgb(var(--mode-r), var(--mode-g), var(--mode-b)); }
+#notice-badge.visible::after { content: ''; position: absolute; top: 50%; left: 50%;
+  width: 3px; height: 3px; margin: -1.5px 0 0 -1.5px; border-radius: 50%;
+  background: #fff; opacity: .85; animation: electron-orbit 2.4s linear infinite; }
+@media (prefers-reduced-motion: reduce) { #notice-badge.visible::after { animation: none; } }
+
+/* Rails */
+#confirm-card { position:absolute; left:50%; bottom:120px; transform:translateX(-50%);
+  background:var(--glass-bg-raise); border:1px solid var(--glass-border);
+  border-radius:var(--radius-lg);
+  backdrop-filter: blur(var(--glass-blur)); -webkit-backdrop-filter: blur(var(--glass-blur));
+  padding:16px 22px; z-index:40; min-width:300px; text-align:center;
+  box-shadow: 0 20px 70px rgba(0,0,0,.5); }
+#confirm-title { font-family:var(--font-mono); font-size:var(--fs-2xs); letter-spacing:var(--track-label);
+  color:var(--text-dim); margin-bottom:6px; }
+#confirm-tool { font-family:var(--font-mono); color:#b9a5f5; font-size:var(--fs-base); }
+#confirm-args { font-family:var(--font-mono); color:var(--text-dim); font-size:var(--fs-2xs);
+  margin:4px 0 10px; word-break:break-all; }
+#confirm-countdown { height:2px; background:var(--line-dim); margin-bottom:12px; border-radius: 2px; overflow: hidden; }
+#confirm-countdown-fill { height:100%; width:100%; background:var(--accent); transition:width .1s linear; }
+#confirm-actions { display:flex; gap:10px; justify-content:center; }
+#confirm-actions button { padding:6px 18px; border-radius:999px; border:1px solid var(--line);
+  background:transparent; color:var(--text); cursor:pointer; font-size:var(--fs-xs);
+  font-family:var(--font-mono); letter-spacing:var(--track-label);
+  transition: background var(--dur-soft) var(--ease-soft), border-color var(--dur-soft) var(--ease-soft); }
+#confirm-approve { border-color:var(--accent); color:var(--accent); }
+#confirm-actions button:hover { background:rgba(255,255,255,.08); }
+#pause-toggle { position:absolute; top:18px; left:18px; z-index:30; background:transparent;
+  border:1px solid var(--line-dim); color:var(--text-dim); border-radius:999px;
+  padding:4px 9px; cursor:pointer;
+  transition: border-color var(--dur-soft) var(--ease-soft), color var(--dur-soft) var(--ease-soft); }
+#pause-toggle:hover { border-color:var(--line); color:var(--text); }
+#pause-toggle.active { border-color:var(--danger); color:var(--danger); }
+#paused-chip { position:absolute; top:22px; left:60px; z-index:30; color:var(--danger);
+  font-family:var(--font-mono); font-size:var(--fs-2xs); letter-spacing:var(--track-label); }
+body.paused #conn-status { display:none; }
+#usage-readout { position:absolute; left:18px; bottom:18px; z-index:30; color:var(--text-dim);
+  font-size:var(--fs-2xs); letter-spacing:var(--track-label); font-family:var(--font-mono); }
+#conn-status { position:absolute; top:22px; left:64px; z-index:30; color:var(--text-dim);
+  font-size:var(--fs-2xs); letter-spacing:var(--track-label); font-family:var(--font-mono); }
+#conn-status.online { color: var(--conn-online); }
+#conn-status.offline { color: var(--conn-offline); }
+#boot-checklist {
+  position: fixed; top: 56px; left: 22px; z-index: 40;
+  font-family: var(--font-mono); font-size: var(--fs-2xs);
+  letter-spacing: var(--track-label); text-transform: uppercase;
+  pointer-events: none; transition: opacity 620ms var(--ease-soft);
+}
+#boot-checklist[data-dissolving="1"] { opacity: 0; }
+.boot-row {
+  display: flex; align-items: baseline; gap: 8px;
+  margin-bottom: 6px; opacity: 0;
+  animation: bootIn 360ms var(--ease-soft) forwards;
+}
+@keyframes bootIn {
+  from { opacity: 0; transform: translateX(-6px); }
+  to   { opacity: 1; transform: none; }
+}
+.boot-mark  { width: 10px; color: var(--core); }
+.boot-label { color: var(--text); min-width: 92px; }
+.boot-detail{ color: var(--text-dim); }
+.boot-row[data-status="ok"]   .boot-mark  { color: var(--accent); }
+.boot-row[data-status="fail"] .boot-mark  { color: var(--danger); }
+.boot-row[data-status="fail"] .boot-label { color: var(--danger); }
+.boot-row[data-status="skip"] .boot-mark  { color: var(--text-faint); }
+.boot-error {
+  color: var(--danger); margin: 2px 0 8px 18px;
+  text-transform: none; letter-spacing: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .boot-row { animation: none; opacity: 1; }
+}
+#tool-ticker { position:absolute; right:18px; bottom:56px; z-index:30; color:var(--text-dim);
+  font-size:var(--fs-2xs); letter-spacing:var(--track-label); font-family:var(--font-mono);
+  opacity:0; transition:opacity var(--dur-soft) var(--ease-soft); max-width:40vw; overflow:hidden;
+  text-overflow:ellipsis; white-space:nowrap; }
+.notice-entry { position:relative; padding-right:26px; }
+.notice-dismiss { position:absolute; top:4px; right:4px; background:transparent; border:none;
+  color:var(--text-dim); font-size:14px; cursor:pointer; line-height:1; padding:2px 5px; }
+.notice-dismiss:hover { color:var(--text); }
+[hidden] { display:none !important; }
+
+/* ═══ Perimeter Bridge HUD — everything upfront, drawer → modules overlay ═══ */
+
+/* corner brackets — softened into rounded frame marks */
+.hud-cb { position: fixed; width: 22px; height: 22px; border: 1px solid rgba(255,255,255,.10);
+  z-index: 5; pointer-events: none; opacity: .75; }
+.hud-cb.tl { top: 14px; left: 14px; border-right: 0; border-bottom: 0; border-radius: 10px 0 0 0; }
+.hud-cb.tr { top: 14px; right: 14px; border-left: 0; border-bottom: 0; border-radius: 0 10px 0 0; }
+.hud-cb.bl { bottom: 14px; left: 14px; border-right: 0; border-top: 0; border-radius: 0 0 0 10px; }
+.hud-cb.br { bottom: 14px; right: 14px; border-left: 0; border-top: 0; border-radius: 0 0 10px 0; }
+
+/* top-left readouts — pushed clear of the .tl corner arc (which spans 14–48px) */
+#conn-status { top: 20px; left: 58px; }
+#backend-readout { position: fixed; top: 20px; left: 152px; z-index: 30;
+  font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: var(--track-label); color: var(--text-faint); }
+body.paused #conn-status { display: block; }
+
+/* rails — soft glass cards */
+#left-rail { position: fixed; left: 26px; top: 96px; width: 220px; z-index: 6;
+  font-family: var(--font-mono); display: flex; flex-direction: column; gap: var(--gap-loose);
+  padding: 20px; background: var(--glass-bg); border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg); backdrop-filter: blur(var(--glass-blur)); -webkit-backdrop-filter: blur(var(--glass-blur));
+  box-shadow: 0 12px 40px rgba(0,0,0,.28); }
+.rail-lbl { font-size: var(--fs-2xs); letter-spacing: var(--track-label); color: var(--text-dim); text-transform: uppercase; font-weight: 500; }
+.rail-val { font-size: var(--fs-md); color: var(--text); letter-spacing: var(--track-none); margin-top: 5px; font-weight: 600; }
+.rail-sub { font-size: var(--fs-xs); color: var(--text-faint); letter-spacing: var(--track-none); margin-top: 5px; line-height: 1.5; }
+.rail-hair { height: 1px; background: var(--line-dim); }
+#rail-state.listening { color: var(--accent); }
+#rail-state.thinking  { color: #a98ef0; }
+#rail-state.speaking  { color: #b7a6ec; }
+#rail-state.error     { color: var(--danger); }
+body.silenced #rail-state,
+body.silenced #rail-state-sub { color: var(--text-dim); }
+#usage-readout { position: static; font-size: 12px; }
+#killswitch-row { display: flex; align-items: center; justify-content: space-between; }
+#pause-toggle { position: static; padding: 4px 10px; font-family: var(--font-mono);
+  font-size: var(--fs-2xs); letter-spacing: var(--track-label); }
+#paused-chip { position: static; margin-top: 6px; font-size: var(--fs-2xs); }
+#feed-count { color: var(--accent); letter-spacing: .1em; }
+.notice-entry { padding-right: 44px; }
+.notice-acts { position: absolute; top: 3px; right: 2px; display: flex; }
+.notice-acts .notice-dismiss { position: static; padding: 2px 4px; font-size: 12px; }
+.notice-acts .notice-dismiss:hover { color: var(--accent); }
+.notice-acts .notice-dismiss.del:hover { color: var(--danger); }
+#feed-markall, #feed-clearall { font-size: 9px; padding: 4px 12px; }
+#feed-clearall:hover { color: var(--danger); border-color: var(--danger); }
+#tool-ticker { position: static; opacity: 1; max-width: none; white-space: normal;
+  overflow: visible; text-overflow: clip; min-height: 16px; }
+.tool-line { font-size: var(--fs-2xs); color: var(--text-dim); letter-spacing: var(--track-none); margin-top: 4px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  animation: driftIn var(--dur-item) var(--ease-soft) both; }
+.tool-line.done { color: var(--text-faint); }
+
+/* chat strip — column-reverse keeps the newest line visible while collapsed */
+#chat-strip { position: fixed; bottom: 64px; left: 50%; transform: translateX(-50%);
+  width: clamp(280px, calc(100vw - 560px), 620px); z-index: 8;
+  max-height: 64px; overflow: hidden;
+  display: flex; flex-direction: column-reverse;
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 40%);
+  mask-image: linear-gradient(180deg, transparent, #000 40%);
+  transition: max-height var(--dur-panel) var(--ease-soft); }
+#chat-strip:hover { max-height: 46vh; overflow-y: auto;
+  -webkit-mask-image: none; mask-image: none;
+  background: var(--glass-bg-raise); border: 1px solid var(--glass-border); padding: 12px 14px;
+  border-radius: var(--radius-lg); backdrop-filter: blur(var(--glass-blur)); -webkit-backdrop-filter: blur(var(--glass-blur));
+  box-shadow: 0 14px 50px rgba(0,0,0,.35);
+  scrollbar-width: thin; scrollbar-color: #2a2d36 transparent; }
+.strip-line { font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.55;
+  color: var(--text); margin: 3px 0; flex-shrink: 0; }
+.strip-line .who { font-size: var(--fs-2xs); letter-spacing: var(--track-label); margin-right: 8px; }
+.strip-line.user .who { color: #a98ef0; }
+.strip-line.assistant .who { color: var(--accent); }
+#input-bar { width: clamp(280px, calc(100vw - 560px), 620px); }
+
+/* modules launcher — bottom-right, quiet until needed */
+#panel-edge { top: auto; right: 26px; bottom: 22px; transform: none;
+  width: auto; height: auto; padding: 6px 12px; border-radius: 4px;
+  border: 1px solid var(--line-dim); border-right: 1px solid var(--line-dim);
+  font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: var(--track-label);
+  color: var(--text-dim); background: rgba(12,12,18,.9); }
+#notice-badge { top: -3px; right: -3px; }
+
+/* drawer → centered modules overlay (all IDs and handlers unchanged) */
+#side-panel { top: 50%; left: 50%; right: auto; bottom: auto;
+  width: min(780px, 92vw); height: min(74vh, 620px);
+  transform: translate(-50%, -50%) scale(0.94) translateY(10px);
+  border: 1px solid var(--glass-border); border-radius: var(--radius-lg);
+  background: var(--glass-bg-raise); backdrop-filter: blur(var(--glass-blur)); -webkit-backdrop-filter: blur(var(--glass-blur));
+  opacity: 0; pointer-events: none;
+  transition: opacity var(--dur-panel) var(--ease-soft), transform var(--dur-panel) var(--ease-soft);
+  box-shadow: 0 20px 90px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.05); }
+#side-panel.open { right: auto; opacity: 1; pointer-events: auto;
+  transform: translate(-50%, -50%) scale(1) translateY(0); }
+#panel-header { padding: 18px 16px 0 16px; }
+@media (prefers-reduced-motion: reduce) {
+  #side-panel { transition: opacity var(--dur-soft) ease; transform: translate(-50%, -50%) scale(1); }
+}
+
+/* narrow windows: slim the rail so the orb keeps its stage */
+@media (max-width: 1024px) {
+  #left-rail { width: 190px; }
+  #chat-strip, #input-bar { width: clamp(250px, calc(100vw - 470px), 620px); }
+}
+
+/* ═══ Task 9: Modules overlay — depth, rhythm, presence.
+   Panes still wore the old purple/blue theme; pull them onto the SOUL
+   tokens (steel hairlines, muted-purple core, one yellow-green accent per
+   pane) and give the overlay a heartbeat. All scoped to #side-panel. ═══ */
+
+/* presence strip — Vesper's state dot + a dry per-tab remark */
+#panel-presence { display: flex; align-items: center; gap: 9px;
+  padding: 11px 18px 2px; flex-shrink: 0; }
+/* Idle is a hard, quiet dot — no glow, no motion. The ring + orbiting
+   electron are reserved for active states, so the one always-on-screen HUD
+   element reads as "waiting" vs "engaged" at a glance. */
+#presence-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; position: relative;
+  background: var(--text-dim); box-shadow: none;
+  transition: background var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft); }
+#presence-dot::before { content: ''; position: absolute; top: 50%; left: 50%;
+  width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
+  border: 1px solid transparent; opacity: 0;
+  transition: opacity var(--dur-soft) var(--ease-soft), border-color var(--dur-soft) var(--ease-soft); }
+#presence-dot::after { content: ''; position: absolute; top: 50%; left: 50%;
+  width: 3px; height: 3px; margin: -1.5px 0 0 -1.5px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 5px rgba(200,230,76,.7);
+  animation: electron-orbit 3.6s linear infinite; opacity: 0;
+  transition: opacity var(--dur-soft) var(--ease-soft);
+}
+@keyframes electron-orbit {
+  from { transform: rotate(0deg) translateX(9px) rotate(0deg); }
+  to   { transform: rotate(360deg) translateX(9px) rotate(-360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #presence-dot::after, #notice-badge.visible::after { animation: none; opacity: .6; }
+}
+#presence-dot.listening::before, #presence-dot.thinking::before,
+#presence-dot.speaking::before, #presence-dot.error::before { opacity: .5; }
+#presence-dot.listening::after, #presence-dot.thinking::after,
+#presence-dot.speaking::after, #presence-dot.error::after { opacity: 1; }
+#presence-dot.listening { background: var(--accent); box-shadow: 0 0 8px rgba(200,230,76,.55); }
+#presence-dot.listening::before { border-color: rgba(200,230,76,.55); }
+#presence-dot.thinking  { background: #a98ef0; box-shadow: 0 0 8px rgba(169,142,240,.55); }
+#presence-dot.thinking::before { border-color: rgba(169,142,240,.55); }
+#presence-dot.speaking  { background: #b7a6ec; box-shadow: 0 0 8px rgba(183,166,236,.45); }
+#presence-dot.speaking::before { border-color: rgba(183,166,236,.45); }
+#presence-dot.error     { background: var(--danger); box-shadow: 0 0 8px rgba(230,86,76,.55); }
+#presence-dot.error::before { border-color: rgba(230,86,76,.55); }
+#presence-remark { font-family: var(--font-mono); font-size: 10px; letter-spacing: .12em;
+  color: var(--text-dim); opacity: .85; transition: opacity var(--dur-soft) var(--ease-soft); }
+
+#tab-divider { background: var(--line-dim); margin: 12px 0 0; }
+
+/* pane transitions: soft fade + drift, then a gentle stagger on the contents */
+.ptab-content { padding-top: 12px; }
+.ptab-content.active { animation: paneIn var(--dur-panel) var(--ease-soft) both; }
+@keyframes paneIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.ptab-content.active > * { animation: itemIn var(--dur-item) var(--ease-soft) both; }
+.ptab-content.active > *:nth-child(1) { animation-delay: .03s; }
+.ptab-content.active > *:nth-child(2) { animation-delay: .07s; }
+.ptab-content.active > *:nth-child(3) { animation-delay: .11s; }
+.ptab-content.active > *:nth-child(4) { animation-delay: .15s; }
+.ptab-content.active > *:nth-child(5) { animation-delay: .19s; }
+.ptab-content.active > *:nth-child(6) { animation-delay: .23s; }
+.ptab-content.active > *:nth-child(n+7) { animation-delay: .26s; }
+@keyframes itemIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes driftIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .ptab-content.active, .ptab-content.active > * { animation: none; }
+  .notice-entry, .cal-event, .task-row, .app-row, .chat-bubble, .tool-line { animation: none !important; }
+}
+
+/* search fields → rounded glass input */
+#side-panel .search-bar { border-radius: var(--radius-md);
+  background: rgba(10,10,16,.55); border: 1px solid var(--glass-border);
+  transition: border-color var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft); }
+#side-panel .search-bar:focus-within { border-color: var(--core); box-shadow: 0 0 0 3px rgba(106,79,200,.14); }
+#side-panel .search-bar input { color: var(--text); font-family: var(--font-mono); font-size: 12px; }
+#side-panel .search-bar input::placeholder { color: var(--text-faint); }
+#side-panel .search-bar-btn { border-left: 1px solid var(--glass-border); color: var(--text-dim);
+  font-family: var(--font-mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase;
+  transition: color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft); }
+#side-panel .search-bar-btn:hover { color: #b9a5f5; background: rgba(106,79,200,.14); }
+
+/* pills → rounded glass buttons, lift on hover */
+#side-panel .pill-btn { border-radius: 999px;
+  background: rgba(14,14,22,.55); border: 1px solid var(--glass-border); color: var(--text-dim);
+  font-family: var(--font-mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase;
+  transition: color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft),
+    border-color var(--dur-soft) var(--ease-soft), transform var(--dur-soft) var(--ease-soft); }
+#side-panel .pill-btn:hover { border-color: var(--core); color: #b9a5f5;
+  background: rgba(106,79,200,.16); box-shadow: 0 0 16px rgba(106,79,200,.18); transform: translateY(-1px); }
+#side-panel .pill-btn:active { transform: none; background: rgba(106,79,200,.24); }
+
+/* panel rows + section labels → mono instrument labels, steel rules */
+#side-panel .panel-row { border-bottom: 1px solid var(--line-dim); }
+#side-panel .panel-row-label,
+#side-panel .settings-field-label { color: var(--text-dim); font-family: var(--font-mono);
+  letter-spacing: .16em; font-weight: 500; }
+#side-panel .panel-output, #side-panel .panel-output { color: var(--text); }
+
+/* notices (overlay only — the feed rail keeps its own styling) */
+#ptab-notices .notice-entry { border-radius: var(--radius-sm); background: rgba(255,255,255,.03);
+  border-left: 2px solid var(--line); color: var(--text-dim);
+  transition: border-color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft); }
+#ptab-notices .notice-entry.unread { border-left-color: var(--core); color: var(--text); }
+#ptab-notices .notice-entry.urgent { border-left-color: var(--danger); }
+#ptab-notices .notice-time { color: var(--text-dim); font-size: var(--fs-2xs); }
+
+/* calendar events */
+#side-panel .cal-event { border-radius: var(--radius-sm); background: rgba(255,255,255,.03);
+  border-left: 2px solid var(--core);
+}
+#side-panel .cal-event-time { color: var(--text-dim); }
+#side-panel .cal-event-title { color: var(--text); }
+
+/* task rows */
+#side-panel .task-row { border-radius: var(--radius-sm); border-bottom: 1px solid var(--line-dim);
+  transition: background var(--dur-soft) var(--ease-soft); }
+#side-panel .task-row:hover:not(.done) { background: rgba(106,79,200,.12); }
+#side-panel .task-check { border-color: var(--line); transition: border-color var(--dur-soft) var(--ease-soft), color var(--dur-soft) var(--ease-soft); }
+#side-panel .task-row.done .task-check { border-color: var(--accent); color: var(--accent); }
+#side-panel .task-name { color: var(--text); }
+#side-panel .task-row.done .task-name { color: var(--accent); }
+
+/* jobs table — cells inherit, so set readable colors here */
+#jobs-table { color: var(--text); }
+#jobs-table th { color: var(--text-dim); font-family: var(--font-mono);
+  font-size: var(--fs-2xs); letter-spacing: var(--track-label); text-transform: uppercase; font-weight: 500; }
+#jobs-table a { color: var(--text); }
+#jobs-table a:hover { color: var(--accent); }
+
+/* heartbeat table — same inherit issue as jobs table above */
+#hb-table { color: var(--text); }
+#hb-table th { color: var(--text-dim); font-family: var(--font-mono);
+  font-size: var(--fs-2xs); letter-spacing: var(--track-label); text-transform: uppercase; font-weight: 500; }
+
+/* settings fields */
+#side-panel .settings-input, #side-panel .settings-select { border-radius: var(--radius-sm);
+  background: rgba(10,10,16,.55); border: 1px solid var(--glass-border); color: var(--text);
+  font-family: var(--font-mono); font-size: 12px;
+  transition: border-color var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft); }
+#side-panel .settings-input:focus, #side-panel .settings-select:focus { border-color: var(--core); box-shadow: 0 0 0 3px rgba(106,79,200,.14); }
+#side-panel .settings-save-hint { color: var(--text-dim); transition: color var(--dur-soft) var(--ease-soft); }
+#side-panel .settings-save-hint.saved { color: var(--accent); }
+
+/* apps rows */
+#side-panel .app-row { border-radius: var(--radius-sm); background: rgba(255,255,255,.03); border: 1px solid var(--glass-border);
+  transition: border-color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft); }
+#side-panel .app-row-name { color: var(--text); }
+#side-panel .app-alias-input { border-radius: var(--radius-sm); background: rgba(10,10,16,.6);
+  border: 1px solid var(--glass-border); color: var(--text); font-family: var(--font-mono); }
+
+/* chat bubbles */
+#side-panel .chat-bubble { border-radius: var(--radius-md); animation: driftIn var(--dur-item) var(--ease-soft) both; }
+#side-panel .chat-bubble.user { background: rgba(106,79,200,.18); color: #c4b4ff; border: 1px solid rgba(106,79,200,.28); }
+#side-panel .chat-bubble.assistant { background: rgba(255,255,255,.03); color: var(--text); border: 1px solid var(--line-dim); }
+#side-panel .bubble-time { color: var(--text-dim); }
+
+/* empty + error copy in Vesper's voice — one styled line, never raw JSON */
+#side-panel .pane-empty, #side-panel .chat-empty, #side-panel .notices-empty {
+  font-family: var(--font-mono); font-size: 11px; letter-spacing: .05em; line-height: 1.7;
+  color: var(--text-dim); text-align: center; margin-top: 30px; text-transform: none; }
+#side-panel .pane-empty.err { color: var(--danger); }
+#side-panel .pane-err-detail { display: block; margin-top: 7px; font-size: var(--fs-2xs);
+  letter-spacing: 0; color: var(--text-dim); word-break: break-word; }
+
+/* ═══ Mode-reactive chrome: the orb cross-fades between four colors
+   (silver default / yellow-green listening / red thinking / purple speaking,
+   see MODE_COLORS in the script below) and everything here reads off the
+   same --mode-r/g/b vars
+   every frame, so the whole HUD shifts with her instead of staying a fixed
+   neutral shell around a colored ball. ═══ */
+#left-rail, #side-panel, #confirm-card {
+  border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.42) !important;
+  box-shadow: 0 12px 40px rgba(0,0,0,.28), 0 0 34px rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.18);
+}
+#panel-edge { border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.45) !important; }
+#panel-edge:hover {
+  color: rgb(var(--mode-r), var(--mode-g), var(--mode-b)) !important;
+  background: rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.16) !important;
+  border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.7) !important;
+}
+.hud-cb { border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.4) !important; }
+#rail-state.thinking, #rail-state.speaking { color: rgb(var(--mode-r), var(--mode-g), var(--mode-b)) !important; }
+#presence-dot.thinking, #presence-dot.speaking {
+  background: rgb(var(--mode-r), var(--mode-g), var(--mode-b)) !important;
+  box-shadow: 0 0 8px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .55) !important;
+}
+.pill-btn:hover, #send-btn:hover, #side-panel .pill-btn:hover, #side-panel .search-bar-btn:hover {
+  border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), .6) !important;
+  color: rgb(var(--mode-r), var(--mode-g), var(--mode-b)) !important;
+  background: rgba(var(--mode-r), var(--mode-g), var(--mode-b), .14) !important;
+  box-shadow: 0 0 12px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .2);
+}
+
+/* ═══ Sidebar workspace: the modules overlay grows into a real screen —
+   grouped vertical nav on the left, one roomy pane on the right. All IDs
+   and handlers are unchanged; this layer only re-places and re-sizes. ═══ */
+#side-panel { width: min(1100px, 94vw); height: min(86vh, 820px);
+  display: grid; grid-template-columns: 192px minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr); }
+#panel-header { grid-column: 1 / 3; grid-row: 1; align-items: center;
+  padding: 14px 14px 12px 20px; }
+#tab-divider { grid-column: 1 / 3; grid-row: 2; margin: 0; }
+#panel-presence { padding: 0; }
+#tab-rail { grid-column: 1; grid-row: 3;
+  display: flex; flex-direction: column; align-items: stretch; gap: 2px; flex: none;
+  padding: 14px 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #2a2d36 transparent;
+  background: rgba(10,10,16,.35); border: none; border-right: 1px solid var(--line-dim);
+  border-radius: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.tab-group { font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: var(--track-label);
+  text-transform: uppercase; color: var(--text-faint); padding: 14px 10px 5px; }
+#tab-rail .tab-group:first-child { padding-top: 2px; }
+.ptab { flex: none; text-align: left; padding: 8px 10px; font-size: 10px; }
+.ptab-content { grid-column: 2; grid-row: 3; padding: 18px 26px 24px; }
+
+/* ═══ Readability pass: the HUD micro-type stays outside; inside the modules
+   screen, text is for reading — larger sizes, calmer tracking, and each
+   logical block bounded in its own card so panes read in sections. ═══ */
+#side-panel { width: min(1280px, calc(100vw - 200px)); height: min(920px, calc(100vh - 140px));
+  grid-template-columns: 210px minmax(0, 1fr); }
+.ptab { font-size: var(--fs-xs); padding: 9px 12px; letter-spacing: var(--track-label); }
+.tab-group { font-size: var(--fs-2xs); }
+#presence-remark { font-size: var(--fs-xs); }
+.ptab-content { padding: 22px 30px 28px; gap: 14px; }
+
+/* body copy, snapped onto the governed type scale (Task 1) */
+#side-panel .panel-output, #side-panel .panel-output { font-size: var(--fs-base); line-height: 1.8; }
+#side-panel .chat-bubble { font-size: var(--fs-base); line-height: 1.65; padding: 11px 15px; }
+#side-panel .bubble-time { font-size: var(--fs-2xs); }
+#side-panel .task-name { font-size: var(--fs-base); }
+#side-panel .cal-event { font-size: var(--fs-sm); padding: 12px 14px; }
+#side-panel .cal-event-time { font-size: var(--fs-2xs); }
+#side-panel .app-row-name { font-size: var(--fs-sm); }
+#ptab-notices .notice-entry { font-size: var(--fs-sm); line-height: 1.6; }
+#side-panel .settings-input, #side-panel .settings-select,
+#side-panel .search-bar input { font-size: var(--fs-base); }
+#side-panel .settings-save-hint { font-size: var(--fs-2xs); height: 16px; }
+#side-panel .search-bar-btn, #side-panel .pill-btn { font-size: var(--fs-xs); }
+#side-panel .chat-empty, #side-panel .notices-empty, #side-panel .pane-empty { font-size: var(--fs-sm); }
+
+/* section headers: readable size + accent tick so the eye can anchor */
+#side-panel .panel-row-label {
+  font-size: var(--fs-xs); letter-spacing: var(--track-label);
+  border-left: 2px solid var(--core); padding-left: 8px; }
+#side-panel .settings-field-label { font-size: var(--fs-xs); letter-spacing: var(--track-label); }
+
+/* section cards: bounded blocks instead of one undivided surface */
+#side-panel .panel-row {
+  background: rgba(255,255,255,.025); border: 1px solid var(--line-dim);
+  border-radius: var(--radius-md); padding: var(--gap-loose); }
+#side-panel .panel-row:last-child { padding-bottom: var(--gap-loose); }
+
+/* ── Module card: the Config accordion's shell (.acc-section), generalized so
+   every pane groups its blocks the same way — titled head with an accent
+   tick, optional action pills on the right, padded body. ── */
+/* flex: none matters — the pane is a flex column, and a shrinkable card would
+   squash instead of letting the pane scroll, clipping its own content */
+#side-panel .mod-card {
+  display: flex; flex-direction: column; flex: none; min-height: 0;
+  border-radius: var(--radius-md); border: 1px solid var(--glass-border);
+  background: rgba(255,255,255,.02); overflow: hidden;
+  transition: border-color var(--dur-soft) var(--ease-soft),
+    background var(--dur-soft) var(--ease-soft);
+}
+#side-panel .mod-card:hover { border-color: rgba(106,79,200,.32); }
+#side-panel .mod-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 13px 16px; border-bottom: 1px solid var(--line-dim);
+  background: rgba(255,255,255,.02);
+}
+#side-panel .mod-card-actions {
+  display: flex; align-items: center; gap: 8px; flex: none;
+}
+/* small right-aligned readouts in a head — plain text, no accent tick */
+#side-panel .mod-card-note {
+  font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: .08em;
+  color: var(--text-dim); border: none; padding: 0; text-transform: none;
+}
+#side-panel .mod-card-body { padding: var(--gap-base); min-height: 0; }
+/* a card marked .grow fills the pane and hands scrolling to its inner list, so
+   scroll-to-bottom logic still targets the element it always did */
+#side-panel .mod-card.grow { flex: 1; }
+#side-panel .mod-card.grow > .mod-card-body {
+  display: flex; flex-direction: column; overflow: hidden; }
+#side-panel .mod-card.grow > .mod-card-body > * { flex: 1; min-height: 0; overflow-y: auto; }
+/* cards sitting side by side */
+#side-panel .mod-row { display: flex; flex: none; gap: 14px; min-height: 0; }
+#side-panel .mod-row > .mod-card { flex: 1; min-width: 0; }
+
+/* empty/error states inside a card body sit near the top — the card's own
+   border already frames them, so the standalone 30px offset is too much */
+#side-panel .mod-card-body .notices-empty,
+#side-panel .mod-card-body .chat-empty,
+#side-panel .mod-card-body .pane-empty { margin-top: 4px; }
+
+/* Config's accordion heads take the same anchor tick, so all panes match */
+#side-panel .acc-name { border-left: 2px solid var(--core); padding-left: 8px; }
+
+/* single-column fallback: nav becomes a horizontal scroll rail on top.
+   Must stay LAST — the workspace/readability #side-panel rules above share
+   its specificity, so source order is what lets this win on small screens. */
+@media (max-width: 900px) {
+  #side-panel { grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr); }
+  #panel-header, #tab-divider { grid-column: 1; }
+  #tab-rail { grid-column: 1; grid-row: 3; flex-direction: row; overflow-x: auto; overflow-y: hidden;
+    padding: 8px 10px; border-right: none; border-bottom: 1px solid var(--line-dim); }
+  .tab-group { display: none; }
+  .ptab { white-space: nowrap; }
+  .ptab-content { grid-column: 1; grid-row: 4; padding: 16px 16px 20px; }
+}
+
+/* ═══ Signal Capsule — HUD visual redesign ═══
+   Every HUD chrome element becomes a soft glowing stadium/pill instead of
+   a flat bordered rectangle, echoing the vertical voice-waveform capsule
+   (mini popup, see body.mini rules below) so the whole chrome reads as one
+   family. Orb rendering, base palette tokens, and font stack are untouched;
+   this block only restyles what's already in the DOM. ═══ */
+
+/* wordmark: pill outline + a small pulsing state-tinted dot */
+#name {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 16px 6px 12px; border-radius: 20px;
+  border: 1px solid rgba(255,255,255,.25);
+  background: rgba(255,255,255,.03);
+}
+.wm-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
+  background: rgb(var(--mode-r), var(--mode-g), var(--mode-b));
+  box-shadow: 0 0 6px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .8);
+  animation: wmPulse 2s ease-in-out infinite;
+}
+@keyframes wmPulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .wm-dot { animation: none; opacity: .85; } }
+
+/* clock: tiny state-tinted waveform strip beneath the numerals */
+.clock-wave { display: flex; align-items: flex-end; justify-content: flex-end;
+  gap: 3px; height: 12px; margin: 4px 2px 2px; }
+.clock-wave span {
+  width: 3px; height: 100%; border-radius: 2px; transform-origin: bottom;
+  background: rgb(var(--mode-r), var(--mode-g), var(--mode-b)); opacity: .75;
+  animation: clockPulse 1.1s ease-in-out infinite;
+}
+.clock-wave span:nth-child(1) { animation-delay: 0s; }
+.clock-wave span:nth-child(2) { animation-delay: .2s; }
+.clock-wave span:nth-child(3) { animation-delay: .4s; }
+.clock-wave span:nth-child(4) { animation-delay: .6s; }
+.clock-wave span:nth-child(5) { animation-delay: .8s; }
+@keyframes clockPulse { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) { .clock-wave span { animation: none; transform: scaleY(.6); } }
+
+/* status rail: rounded-pill rows instead of a plain hairline-divided list */
+.rail-hair { display: none; }
+.rail-sec {
+  padding: 14px 18px; border-radius: 16px;
+  border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.02);
+  transition: border-color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft),
+    box-shadow var(--dur-soft) var(--ease-soft);
+}
+/* the state row is always the "current state" readout, so it always wears
+   the live mode glow instead of a bare text-color highlight */
+.rail-sec:has(#rail-state) {
+  border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), .5);
+  background: rgba(var(--mode-r), var(--mode-g), var(--mode-b), .08);
+  box-shadow: 0 0 18px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .14);
+}
+.rail-sec:has(#hb-readout) { border-color: rgba(47,216,196,.4); background: rgba(47,216,196,.06); }
+
+/* busy/focus row: animated bar-equalizer instead of a static readout */
+.rail-eq { display: flex; align-items: flex-end; gap: 3px; height: 14px; margin: 5px 0 2px; }
+.rail-eq span { width: 3px; height: 100%; border-radius: 2px; background: var(--accent); opacity: .85;
+  animation: railEq .9s ease-in-out infinite; }
+.rail-eq span:nth-child(1) { animation-delay: 0s; }
+.rail-eq span:nth-child(2) { animation-delay: .15s; }
+.rail-eq span:nth-child(3) { animation-delay: .3s; }
+.rail-eq span:nth-child(4) { animation-delay: .45s; }
+.rail-eq span:nth-child(5) { animation-delay: .6s; }
+@keyframes railEq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
+#busy-readout { font-size: var(--fs-2xs); opacity: .7; margin-top: 2px; }
+@media (prefers-reduced-motion: reduce) { .rail-eq span { animation: none; transform: scaleY(.6); } }
+
+/* killswitch: pill-shaped switch with a sliding circular knob */
+#pause-toggle {
+  position: relative; top: 0; left: 0; width: 46px; height: 24px; padding: 0; margin: 0;
+  border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.03);
+  font-size: 0; /* hides the emoji+text label -- the switch communicates state visually */
+  -webkit-appearance: none; appearance: none; outline: none; box-shadow: none;
+  vertical-align: middle;
+}
+#pause-toggle::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
+  border-radius: 50%; background: var(--text-dim);
+  transition: transform var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft);
+}
+#pause-toggle.active { border-color: var(--danger); background: rgba(230,86,76,.12); }
+#pause-toggle.active::after { transform: translateX(22px); background: var(--danger);
+  box-shadow: 0 0 8px rgba(230,86,76,.6); }
+
+/* corner marks: soft glowing quarter-circle arcs instead of hard right angles */
+.hud-cb {
+  width: 34px; height: 34px; border-width: 2px; opacity: .85;
+  box-shadow: 0 0 10px rgba(106,79,200,.4);
+  animation: cbPulse 3s ease-in-out infinite;
+}
+.hud-cb.tl { border-top-left-radius: 34px; }
+.hud-cb.tr { border-top-right-radius: 34px; }
+.hud-cb.bl { border-bottom-left-radius: 34px; }
+.hud-cb.br { border-bottom-right-radius: 34px; }
+@keyframes cbPulse {
+  0%, 100% { opacity: .5; box-shadow: 0 0 8px rgba(106,79,200,.3); }
+  50% { opacity: .95; box-shadow: 0 0 16px rgba(106,79,200,.5); }
+}
+@media (prefers-reduced-motion: reduce) { .hud-cb { animation: none; opacity: .75; } }
+
+/* bottom input: full stadium capsule with ambient glow; circular filled send button */
+#input-text {
+  border-radius: 26px; background: rgba(8,8,14,.88); border: 1px solid rgba(255,255,255,.16);
+  box-shadow: 0 0 22px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .10);
+}
+#input-text:focus {
+  border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), .6);
+  box-shadow: 0 0 26px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .22);
+}
+#send-btn {
+  border-radius: 50%; border: 1px solid rgba(255,255,255,.2);
+  background: linear-gradient(145deg, var(--core), #4a3590); color: #f2eeff;
+  box-shadow: 0 0 18px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .35), 0 4px 14px rgba(0,0,0,.35);
+}
+#send-btn:hover {
+  box-shadow: 0 0 26px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .55), 0 4px 14px rgba(0,0,0,.4);
+  transform: translateY(-1px);
+}
+
+/* tab trigger: small rounded nub; tab labels: pill chips; dividers: gradient hairlines */
+#panel-edge { border-radius: 999px; }
+.ptab { border-radius: 999px; }
+#tab-divider { height: 1px; background: linear-gradient(90deg, rgba(255,255,255,.2), transparent); }
+
+/* tool-confirmation: rounded capsule card, radial-ring countdown, pill actions */
+#confirm-card { border-radius: 28px; }
+#confirm-countdown {
+  --pct: 360deg;
+  position: relative; width: 30px; height: 30px; margin: 0 auto 12px;
+  border-radius: 50%; background: conic-gradient(var(--accent) var(--pct), var(--line-dim) 0);
+  transition: background .1s linear;
+}
+#confirm-countdown-fill {
+  position: absolute; top: 5px; left: 5px; right: 5px; bottom: 5px; width: auto; height: auto;
+  border-radius: 50%; background: var(--glass-bg-raise);
+}
+#confirm-actions button:hover {
+  border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), .6) !important;
+  box-shadow: 0 0 12px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .2);
+}
+
+/* modules page consistency pass: filter/search fields + table rows pick up
+   the same pill language as the rest of the chrome */
+#side-panel .settings-input, #side-panel .settings-select {
+  border-radius: 999px; padding: 7px 16px;
+}
+#jobs-status-filter, #jobs-text-filter, #jobs-refresh-btn { height: 32px; }
+#jobs-refresh-btn { padding: 0 16px; }
+#jobs-table tbody tr, #hb-table tbody tr {
+  transition: background var(--dur-soft) var(--ease-soft);
+}
+#jobs-table tbody tr:hover, #hb-table tbody tr:hover { background: rgba(255,255,255,.025); }
+#side-panel .pill-btn {
+  box-shadow: 0 0 0 rgba(0,0,0,0);
+  transition: color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft),
+    border-color var(--dur-soft) var(--ease-soft), transform var(--dur-soft) var(--ease-soft),
+    box-shadow var(--dur-soft) var(--ease-soft);
+}
+
+/* ── Mini mode (conversation-presence capsule) ────────────────
+   Reuses the same page + WS connection as the main window, but shows a
+   lightweight CSS capsule instead of the Three.js orb -- hides every other
+   direct child of <body> including the orb/starfield canvases. Driven by
+   body[data-state] (set synchronously by setState(), independent of the
+   render loop) so it paints correctly the instant the window becomes
+   visible -- a hidden WebView2 window throttles requestAnimationFrame,
+   which is why the old shrunk-orb popup could surface stuck on a stale
+   frame. See voice/ui_window.py::set_conversation_state. */
+body.mini > *:not(#mini-capsule) { display: none !important; }
+body:not(.mini) #mini-capsule { display: none !important; }
+
+/* The native window is sized to exactly the pill, so the pill fills the
+   viewport edge to edge -- any margin here would expose bare window
+   background, which is what used to read as a black box around the pill.
+   border-radius below matches DWM's window corner rounding (see
+   voice/ui_window.py::_round_mini_window); a larger radius would leave dark
+   wedges in the corners, since WebView2 paints through DirectComposition
+   and can't be clipped to an arbitrary shape. */
+body.mini { background: #100e16; }
+#mini-capsule { position: fixed; inset: 0; background: transparent; }
+.mc-pill {
+  box-sizing: border-box;
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; height: 100%; padding: 0 16px; border-radius: 8px;
+  background: linear-gradient(135deg, #1c1826, #100e16);
+  border: 1px solid rgba(160,130,230,0.35);
+}
+/* the pill can't slide in -- it *is* the window now -- so its contents are
+   what animates on reveal */
+.mc-pill > * {
+  opacity: 0; transform: translateX(10px);
+  transition: opacity 0.26s ease, transform 0.38s cubic-bezier(.22,.9,.32,1);
+}
+body.mini-show .mc-pill > * { opacity: 1; transform: none; }
+.mc-orb {
+  width: 28px; height: 28px; border-radius: 50%; flex: none;
+  background: radial-gradient(circle at 35% 30%, #b9a6ff, #6f55c9 55%, #3a2d6b 100%);
+  box-shadow: 0 0 14px 2px rgba(140,110,230,0.55);
+}
+.mc-bars { display: flex; align-items: center; gap: 3px; height: 20px; flex: none; }
+.mc-bars span { width: 3px; border-radius: 2px; background: #c9b8ff; opacity: .85; height: 4px; }
+.mc-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: none; margin-left: auto;
+  background: #8f6fe0; box-shadow: 0 0 6px 2px rgba(143,111,224,.7);
+}
+
+/* listening: slow breathing bars, silver-teal accent */
+body[data-state="listening"] .mc-bars span { animation: mcBreathe 1.8s ease-in-out infinite; background: #9fb3ad; }
+body[data-state="listening"] .mc-bars span:nth-child(2) { animation-delay: .3s; }
+body[data-state="listening"] .mc-bars span:nth-child(3) { animation-delay: .6s; }
+body[data-state="listening"] .mc-dot { background: #9fb3ad; box-shadow: 0 0 6px 2px rgba(159,179,173,.6); }
+@keyframes mcBreathe { 0%,100% { height: 5px; opacity: .5; } 50% { height: 11px; opacity: 1; } }
+
+/* thinking: soft orb pulse, muted bronze accent -- bars stay low/still */
+body[data-state="thinking"] .mc-orb { animation: mcOrbPulse 1.6s ease-in-out infinite; }
+body[data-state="thinking"] .mc-bars span { background: #c2a878; opacity: .4; }
+body[data-state="thinking"] .mc-dot { background: #c2a878; box-shadow: 0 0 6px 2px rgba(194,168,120,.6); }
+@keyframes mcOrbPulse {
+  0%,100% { transform: scale(1); box-shadow: 0 0 12px 2px rgba(140,110,230,0.5); }
+  50% { transform: scale(1.12); box-shadow: 0 0 18px 5px rgba(140,110,230,0.75); }
+}
+
+/* speaking: jumpy waveform, muted violet accent (the default colors above) */
+body[data-state="speaking"] .mc-bars span { animation: mcJump 0.85s ease-in-out infinite; }
+body[data-state="speaking"] .mc-bars span:nth-child(2) { animation-delay: .15s; }
+body[data-state="speaking"] .mc-bars span:nth-child(3) { animation-delay: .3s; }
+body[data-state="speaking"] .mc-bars span:nth-child(4) { animation-delay: .45s; }
+@keyframes mcJump { 0%,100% { height: 4px; } 50% { height: 19px; } }
+</style>
+</head>
+<body>
+
+<div id="mini-capsule">
+  <div class="mc-pill">
+    <div class="mc-orb"></div>
+    <div class="mc-bars"><span></span><span></span><span></span><span></span></div>
+    <div class="mc-dot"></div>
+  </div>
+</div>
+
+<canvas id="starfield"></canvas>
+<div id="mode-wash"></div>
+
+<div id="name"><span class="wm-dot"></span>V E S P E R</div>
+
+<!-- HUD clock -->
+<div id="hud-clock">
+  <div id="clock-time">--:--</div>
+  <div class="clock-wave"><span></span><span></span><span></span><span></span><span></span></div>
+  <div id="clock-date">---</div>
+</div>
+
+<!-- Chat strip (recent exchange; hover to expand full history) -->
+<div id="chat-strip"></div>
+
+<!-- Text input bar -->
+<div id="input-bar">
+  <input id="input-text" type="text" placeholder="say something…" autocomplete="off" spellcheck="false" />
+  <button id="send-btn">&#10148;</button>
+</div>
+
+<!-- Confirmation card (approve/deny for gated tools) -->
+<div id="confirm-card" hidden>
+  <div id="confirm-title">CONFIRM ACTION</div>
+  <div id="confirm-tool"></div>
+  <div id="confirm-args"></div>
+  <div id="confirm-countdown"><div id="confirm-countdown-fill"></div></div>
+  <div id="confirm-actions">
+    <button id="confirm-approve">APPROVE (Y)</button>
+    <button id="confirm-deny">DENY (N)</button>
+  </div>
+</div>
+
+<!-- Corner brackets -->
+<span class="hud-cb tl"></span><span class="hud-cb tr"></span>
+<span class="hud-cb bl"></span><span class="hud-cb br"></span>
+
+<!-- Connection indicator + backend (top-left) -->
+<div id="conn-status">○ OFFLINE</div>
+<div id="boot-checklist" hidden></div>
+<div id="backend-readout"></div>
+
+<!-- Left rail : systems -->
+<div id="left-rail">
+  <div class="rail-sec">
+    <div class="rail-lbl">state</div>
+    <div id="rail-state" class="rail-val">IDLE</div>
+    <div class="rail-sub" id="rail-state-sub">push-to-talk</div>
+  </div>
+  <div class="rail-hair"></div>
+  <div class="rail-sec" id="busy-sec" hidden>
+    <div class="rail-lbl">focus</div>
+    <div class="rail-eq"><span></span><span></span><span></span><span></span><span></span></div>
+    <div id="busy-readout" class="rail-val" style="color: var(--accent);">SILENCED</div>
+    <div class="rail-sub" id="busy-sub">—</div>
+  </div>
+  <div class="rail-hair" id="busy-hair" hidden></div>
+  <div class="rail-sec">
+    <div class="rail-lbl">usage · today</div>
+    <div id="usage-readout" class="rail-val">—</div>
+    <div class="rail-sub" id="usage-week"></div>
+  </div>
+  <div class="rail-hair"></div>
+  <div class="rail-sec">
+    <div class="rail-lbl">heartbeat</div>
+    <div id="hb-readout" class="rail-sub">—</div>
+  </div>
+  <div class="rail-hair"></div>
+  <div class="rail-sec">
+    <div id="killswitch-row">
+      <span class="rail-lbl">killswitch</span>
+      <button id="pause-toggle" title="Pause proactive systems">&#9208; PAUSE</button>
+    </div>
+    <div id="paused-chip" hidden>SUSPENDED</div>
+  </div>
+  <div class="rail-hair"></div>
+  <div class="rail-sec">
+    <div class="rail-lbl">tools</div>
+    <div id="tool-ticker"></div>
+  </div>
+</div>
+
+<!-- Modules launcher (fallback controls when voice is down) -->
+<button id="panel-edge" title="Modules — manual controls (Esc closes)">&#9881; MODULES<span id="notice-badge"></span></button>
+
+<!-- Side panel -->
+<div id="side-panel">
+  <div id="panel-header">
+    <div id="panel-presence">
+      <span id="presence-dot" class="idle"></span>
+      <span id="presence-remark">Modules. Since you insist.</span>
+    </div>
+    <button id="panel-close" title="Close panel">&#215;</button>
+  </div>
+  <div id="tab-divider"></div>
+  <div id="tab-rail">
+    <span class="tab-group">Converse</span>
+    <button class="ptab active" data-tab="chat">Chat</button>
+    <button class="ptab" data-tab="notices">Notices</button>
+    <span class="tab-group">Life</span>
+    <button class="ptab" data-tab="finance" data-requires="scripts">Finance</button>
+    <button class="ptab" data-tab="calendar">Calendar</button>
+    <button class="ptab" data-tab="jobs">Jobs</button>
+    <span class="tab-group">Work</span>
+    <button class="ptab" data-tab="workspace" data-requires="vault">Workspace</button>
+    <span class="tab-group">System</span>
+    <button class="ptab" data-tab="heartbeat">Heartbeat</button>
+    <button class="ptab" data-tab="settings">Config</button>
+  </div>
+
+  <div id="ptab-chat" class="ptab-content active">
+    <div class="mod-card grow">
+      <div class="mod-card-head">
+        <div class="panel-row-label">Conversation</div>
+      </div>
+      <div class="mod-card-body">
+        <div id="chat-history"><div class="chat-empty">No words yet. I can wait.</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="ptab-notices" class="ptab-content">
+    <div class="mod-card grow">
+      <div class="mod-card-head">
+        <div class="panel-row-label">Notices <span id="feed-count"></span></div>
+        <div class="mod-card-actions">
+          <button id="feed-markall" hidden class="pill-btn" title="Mark all as read">&#10003; all</button>
+          <button id="feed-clearall" hidden class="pill-btn" title="Delete every notice">&#10005; clear all</button>
+        </div>
+      </div>
+      <div class="mod-card-body">
+        <div id="notices-list"><div class="notices-empty">Nothing flagged. Don't get used to it.</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="ptab-finance" class="ptab-content">
+    <form id="finance-form" class="mod-card">
+      <div class="mod-card-head">
+        <div class="panel-row-label">Log spend</div>
+        <div class="mod-card-actions">
+          <button type="button" id="fin-summary-btn" class="pill-btn">Summary</button>
+        </div>
+      </div>
+      <div class="mod-card-body">
+        <div class="search-bar">
+          <input id="fin-entry" type="text" placeholder="50 food lunch" autocomplete="off" spellcheck="false" />
+          <button type="submit" class="search-bar-btn">Log</button>
+        </div>
+      </div>
+    </form>
+    <div class="mod-card">
+      <div class="mod-card-head">
+        <div class="panel-row-label">Ledger</div>
+      </div>
+      <div class="mod-card-body">
+        <div id="finance-output" class="panel-output"><div class="pane-empty">Nothing pulled yet. Hit Summary if you want the damage.</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="ptab-calendar" class="ptab-content">
+    <div class="mod-card" id="google-reconnect-card" style="display:none">
+      <div class="mod-card-head">
+        <div class="panel-row-label">Google sign-in</div>
+      </div>
+      <div class="mod-card-body">
+        <div id="google-reconnect-list"></div>
+      </div>
+    </div>
+    <div class="mod-card">
+      <div class="mod-card-head">
+        <div class="panel-row-label">Calendar</div>
+        <div class="mod-card-actions">
+          <button class="pill-btn" id="cal-view-toggle">Month</button>
+          <button class="pill-btn" id="cal-prev" aria-label="previous">&lsaquo;</button>
+          <button class="pill-btn" id="cal-today">today</button>
+          <button class="pill-btn" id="cal-next" aria-label="next">&rsaquo;</button>
+        </div>
+      </div>
+      <div class="mod-card-body">
+        <div id="cal-period" class="cal-period"></div>
+        <div id="cal-grid"></div>
+        <div id="cal-daydetail" hidden></div>
+      </div>
+    </div>
+    <div class="mod-card">
+      <div class="mod-card-head">
+        <div class="panel-row-label">Upcoming</div>
+        <div class="mod-card-actions">
+          <button class="pill-btn" id="cal-refresh-btn">refresh</button>
+        </div>
+      </div>
+      <div class="mod-card-body">
+        <div id="calendar-list"></div>
+      </div>
+    </div>
+    <div class="mod-card">
+      <div class="mod-card-head">
+        <div class="panel-row-label">Reminders</div>
+      </div>
+      <div class="mod-card-body">
+        <div id="reminders-list"></div>
+      </div>
+    </div>
+    <div class="mod-card">
+      <div class="mod-card-head">
+        <div class="panel-row-label">Deadlines</div>
+      </div>
+      <div class="mod-card-body">
+        <div id="tasks-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="ptab-jobs" class="ptab-content">
+    <div class="mod-card">
+      <div class="mod-card-head">
+        <div class="panel-row-label">Filter</div>
+        <div class="mod-card-actions">
+          <button class="pill-btn" id="jobs-refresh-btn">refresh</button>
+        </div>
+      </div>
+      <div class="mod-card-body" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+        <select id="jobs-status-filter" class="settings-select" style="width:auto; flex:none;">
+          <option value="all">All</option>
+          <option value="new">New</option>
+          <option value="drafted">Drafted</option>
+          <option value="applied">Applied</option>
+          <option value="dismissed">Dismissed</option>
+        </select>
+        <input id="jobs-text-filter" class="settings-input" type="text"
+               placeholder="filter title/company" style="flex:1; min-width:120px;" autocomplete="off" />
+      </div>
+    </div>
+    <div class="mod-card">
+      <div class="mod-card-head">
+        <div class="panel-row-label">Openings</div>
+      </div>
+      <div class="mod-card-body">
+        <div style="overflow-x:auto;">
+          <table id="jobs-table" style="width:100%; border-collapse:collapse; font-size:12px;">
+            <thead><tr id="jobs-head"></tr></thead>
+            <tbody id="jobs-body"></tbody>
+          </table>
+        </div>
+        <div id="jobs-output" class="panel-output" style="margin-top:8px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="ptab-workspace" class="ptab-content">
+    <div class="mod-row">
+      <div class="mod-card">
+        <div class="mod-card-head">
+          <div class="panel-row-label">Drafts</div>
+        </div>
+        <div class="mod-card-body">
+          <div class="apps-col-list" id="workspace-drafts-list"></div>
+        </div>
+      </div>
+      <div class="mod-card">
+        <div class="mod-card-head">
+          <div class="panel-row-label">Scratch</div>
+        </div>
+        <div class="mod-card-body">
+          <div class="apps-col-list" id="workspace-scratch-list"></div>
+        </div>
+      </div>
+    </div>
+    <div class="mod-card">
+      <div class="mod-card-head">
+        <div class="panel-row-label">Content</div>
+      </div>
+      <div class="mod-card-body">
+        <div class="panel-output" id="workspace-content"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="ptab-heartbeat" class="ptab-content">
+    <div class="mod-card">
+      <div class="mod-card-head">
+        <div class="panel-row-label">Tasks</div>
+        <div class="mod-card-actions">
+          <span id="hb-busy-readout" class="mod-card-note">—</span>
+          <button class="pill-btn" id="hb-refresh-btn">refresh</button>
+        </div>
+      </div>
+      <div class="mod-card-body">
+        <div style="overflow-x:auto;">
+          <table id="hb-table" style="width:100%; border-collapse:collapse; font-size:12px;">
+            <thead><tr>
+              <th style="text-align:left; padding:6px 8px; border-bottom:1px solid rgba(255,255,255,0.12);">Task</th>
+              <th style="text-align:left; padding:6px 8px; border-bottom:1px solid rgba(255,255,255,0.12);">State</th>
+              <th style="text-align:left; padding:6px 8px; border-bottom:1px solid rgba(255,255,255,0.12);">Cadence</th>
+              <th style="text-align:left; padding:6px 8px; border-bottom:1px solid rgba(255,255,255,0.12);">Last run</th>
+              <th style="text-align:left; padding:6px 8px; border-bottom:1px solid rgba(255,255,255,0.12);">Next due</th>
+            </tr></thead>
+            <tbody id="hb-body"></tbody>
+          </table>
+        </div>
+        <div id="hb-output" class="panel-output" style="margin-top:8px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="ptab-settings" class="ptab-content">
+    <div id="settings-accordion"></div>
+  </div>
+
+</div>
+
+<!-- Drop overlay -->
+
+<script src="/static/three.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/static/three.module.js",
+    "three/addons/": "/static/three-addons/",
+    "@pixiv/three-vrm": "/static/avatar/three-vrm.module.min.js"
+  }
+}
+</script>
+<script type="module" src="/static/face/scene.js"></script>
+<script>
+// ── Session token (security gate) ───────────────────────────────────────────
+// Embedded server-side into this page's HTML on every load (see index() in
+// ui_server.py) — works whether the page was opened via the tray's app
+// window or a plain browser visit to http://localhost:7070. Every fetch()
+// and the /ws handshake carry it so no other local process or webpage
+// (which can't read this same-origin response) can hit state-changing
+// endpoints.
+const VESPER_TOKEN = "__VESPER_TOKEN__";
+function vfetch(url, opts) {
+  opts = opts || {};
+  const headers = Object.assign({}, opts.headers || {});
+  if (VESPER_TOKEN) headers['X-Vesper-Token'] = VESPER_TOKEN;
+  return fetch(url, Object.assign({}, opts, { headers }));
+}
+const VESPER_RENDER_MODE = "__VESPER_RENDER_MODE__";
+const VESPER_FACE_URL = "__VESPER_FACE_URL__";
+const VESPER_FACE_MODE = "__VESPER_FACE_MODE__";
+const VESPER_FACE_POINTS = __VESPER_FACE_POINTS__;
+const VESPER_HOTKEYS = __VESPER_HOTKEYS__;
+// Speaking-popup mini window (voice/ui_window.py) opens this same page with
+// ?mini=1 -- the body.mini CSS rule above does the rest, no separate markup.
+if (new URLSearchParams(location.search).get('mini') === '1') {
+  document.body.classList.add('mini');
+}
+
+// ── Renderer ───────────────────────────────────────────────────────────────
+const scene  = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 100);
+camera.position.z = 3.2;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.domElement.id = 'vesper-canvas';
+if (VESPER_RENDER_MODE === 'orb') document.body.appendChild(renderer.domElement);
+
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ── Starfield: layered 2D canvas behind the orb — slow parallax + twinkle ──
+(function initStarfield() {
+  const canvas = document.getElementById('starfield');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const REDUCE = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let w, h, layers;
+
+  function makeLayers() {
+    const specs = REDUCE
+      ? [{ n: 60, r: [0.5, 1.1], speed: 0, alpha: [0.25, 0.5] }]
+      : [
+          { n: 90,  r: [0.4, 0.9], speed: 0.004, alpha: [0.15, 0.35] },
+          { n: 55,  r: [0.7, 1.4], speed: 0.010, alpha: [0.25, 0.5]  },
+          { n: 28,  r: [1.0, 1.9], speed: 0.020, alpha: [0.35, 0.7]  },
+        ];
+    return specs.map(spec => ({
+      speed: spec.speed,
+      stars: Array.from({ length: spec.n }, () => ({
+        x: Math.random() * w,
+        y: Math.random() * h,
+        r: spec.r[0] + Math.random() * (spec.r[1] - spec.r[0]),
+        a: spec.alpha[0] + Math.random() * (spec.alpha[1] - spec.alpha[0]),
+        phase: Math.random() * Math.PI * 2,
+        twinkleSpeed: 0.4 + Math.random() * 0.8,
+      })),
+    }));
+  }
+
+  function resize() {
+    w = canvas.width = innerWidth;
+    h = canvas.height = innerHeight;
+    layers = makeLayers();
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  let t = 0;
+  let lastFrame = 0;
+  (function draw(nowMs) {
+    requestAnimationFrame(draw);
+    if (REDUCE && nowMs - lastFrame < 66) return;  // ~15fps is plenty for a static-ish field
+    lastFrame = nowMs || 0;
+    t += 0.016;
+    ctx.clearRect(0, 0, w, h);
+    layers.forEach(layer => {
+      layer.stars.forEach(s => {
+        // slow downward drift, wrapping — depth read via per-layer speed
+        s.y += layer.speed;
+        if (s.y > h + 2) s.y = -2;
+        const twinkle = REDUCE ? 1 : 0.55 + 0.45 * Math.sin(t * s.twinkleSpeed + s.phase);
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(210,205,235,${(s.a * twinkle).toFixed(3)})`;
+        ctx.fill();
+      });
+    });
+  })(0);
+})();
+
+// ── Orb dock: right-arrow / scroll-down tucks the orb into a corner and
+// maximizes the feed into the centered modules overlay; reverse to undock ──
+let dockToggle = null;
+(function initDock() {
+  const edgeBtn = document.getElementById('panel-edge');
+  const panelEl = document.getElementById('side-panel');
+  const closeBtn = document.getElementById('panel-close');
+  if (!edgeBtn || !panelEl || !closeBtn) return;
+
+  function isDocked() { return document.body.classList.contains('orb-docked'); }
+  function dock() {
+    document.body.classList.add('orb-docked');
+    if (!panelEl.classList.contains('open')) edgeBtn.click();
+    const noticesTab = document.querySelector('.ptab[data-tab="notices"]');
+    if (noticesTab && !noticesTab.classList.contains('active')) noticesTab.click();
+  }
+  function undock() {
+    document.body.classList.remove('orb-docked');
+    if (panelEl.classList.contains('open')) closeBtn.click();
+  }
+  dockToggle = () => { isDocked() ? undock() : dock(); };
+  // Keep state honest if the panel closes some other way (Escape, close button).
+  new MutationObserver(() => {
+    if (!panelEl.classList.contains('open')) document.body.classList.remove('orb-docked');
+  }).observe(panelEl, { attributes: true, attributeFilter: ['class'] });
+
+  let cooldown = false;
+  function cool() { cooldown = true; setTimeout(() => { cooldown = false; }, 700); }
+
+  document.addEventListener('keydown', e => {
+    if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+    if (matchesHotkey(e, VESPER_HOTKEYS.dock) && !isDocked()) { dock(); cool(); }
+    else if (matchesHotkey(e, VESPER_HOTKEYS.undock) && isDocked()) { undock(); cool(); }
+  });
+  document.addEventListener('wheel', e => {
+    if (cooldown) return;
+    if (e.target.closest('#side-panel, #left-rail, #chat-strip')) return;
+    if (e.deltaY > 12 && !isDocked()) { dock(); cool(); }
+    else if (e.deltaY < -12 && isDocked()) { undock(); cool(); }
+  }, { passive: true });
+})();
+
+// ═══ Vesper orb — shader core + astrolabe armature (SOUL canon palette) ═══
+const PALETTE = {
+  core:    0x6a4fc8,  // muted purple — her energy
+  coreHi:  0x8a5fe8,
+  steel:   0x565b6e,  // armature linework
+  steelHi: 0x8a8fa3,  // engraved ticks
+  accent:  0xc8e64c,  // yellow-green — her eyes; rare, active only
+  danger:  0xe6564c,
+};
+
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ── Energy core: fresnel-lit sphere with in-shader noise surface ───────────
+const coreUniforms = {
+  uTime:    { value: 0 },
+  uEnergy:  { value: 0.22 },
+  uPaused:  { value: 0 },
+  uColor:   { value: new THREE.Color(PALETTE.core) },
+  uColorHi: { value: new THREE.Color(PALETTE.coreHi) },
+};
+const core = new THREE.Mesh(
+  new THREE.SphereGeometry(0.78, 64, 64),
+  new THREE.ShaderMaterial({
+    uniforms: coreUniforms,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    vertexShader: `
+      varying vec3 vNormal, vView, vPos;
+      void main() {
+        vNormal = normalMatrix * normal;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vView = -mv.xyz;
+        vPos = position;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform float uTime, uEnergy, uPaused;
+      uniform vec3 uColor, uColorHi;
+      varying vec3 vNormal, vView, vPos;
+      float hash(vec3 p) {
+        p = fract(p * 0.3183099 + 0.1); p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+      float noise(vec3 x) {
+        vec3 i = floor(x), f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(mix(hash(i), hash(i+vec3(1,0,0)), f.x),
+                       mix(hash(i+vec3(0,1,0)), hash(i+vec3(1,1,0)), f.x), f.y),
+                   mix(mix(hash(i+vec3(0,0,1)), hash(i+vec3(1,0,1)), f.x),
+                       mix(hash(i+vec3(0,1,1)), hash(i+vec3(1,1,1)), f.x), f.y), f.z);
+      }
+      void main() {
+        vec3 q = vPos * 2.4 + vec3(0.0, uTime * 0.15, uTime * 0.09);
+        float n = noise(q) * 0.5 + noise(q * 2.1) * 0.3 + noise(q * 4.3) * 0.2;
+        // limb brightening: real stars glow whiter/brighter at the rim than
+        // the core, so the fresnel term uses a separate, hotter color.
+        float fres = pow(1.0 - abs(dot(normalize(vNormal), normalize(vView))), 2.5);
+        vec3 col = uColor * (0.20 + uEnergy * n * 1.4) + uColorHi * fres * (0.9 + uEnergy * 1.1);
+        float grey = dot(col, vec3(0.299, 0.587, 0.114));
+        col = mix(col, vec3(grey) * 0.55, uPaused);
+        gl_FragColor = vec4(col, 0.92);
+      }`,
+  })
+);
+scene.add(core);
+
+// soft halo shell
+scene.add(new THREE.Mesh(
+  new THREE.SphereGeometry(1.02, 32, 32),
+  new THREE.MeshBasicMaterial({ color: 0x2a1f55, transparent: true, opacity: 0.35,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide })
+));
+
+// ── Particle halo: GPU-displaced points (was a 4000-pt CPU loop) ──────────
+const N = 1500;
+const homeArr  = new Float32Array(N * 3);
+const phaseArr = new Float32Array(N);
+for (let i = 0; i < N; i++) {
+  const theta = Math.random() * Math.PI * 2;
+  const phi   = Math.acos(2 * Math.random() - 1);
+  homeArr[i*3]   = Math.sin(phi) * Math.cos(theta);
+  homeArr[i*3+1] = Math.sin(phi) * Math.sin(theta);
+  homeArr[i*3+2] = Math.cos(phi);
+  phaseArr[i] = Math.random() * Math.PI * 2;
+}
+const haloGeo = new THREE.BufferGeometry();
+haloGeo.setAttribute('position', new THREE.BufferAttribute(homeArr, 3));
+haloGeo.setAttribute('aPhase', new THREE.BufferAttribute(phaseArr, 1));
+const haloUniforms = {
+  uTime:      { value: 0 },
+  uRadius:    { value: 1.0 },
+  uPulseAmp:  { value: 0.03 },
+  uPulseFreq: { value: 0.7 },
+  uColor:     { value: new THREE.Color(PALETTE.core) },
+  uOpacity:   { value: 0.8 },
+};
+const halo = new THREE.Points(haloGeo, new THREE.ShaderMaterial({
+  uniforms: haloUniforms,
+  transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+  vertexShader: `
+    attribute float aPhase;
+    uniform float uTime, uRadius, uPulseAmp, uPulseFreq;
+    void main() {
+      float pulse = 1.0 + sin(uTime * uPulseFreq + aPhase) * uPulseAmp;
+      vec4 mv = modelViewMatrix * vec4(position * uRadius * pulse, 1.0);
+      gl_PointSize = 5.5 * (1.0 / -mv.z) * 3.2;
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: `
+    uniform vec3 uColor;
+    uniform float uOpacity;
+    void main() {
+      float d = length(gl_PointCoord - 0.5);
+      if (d > 0.5) discard;
+      gl_FragColor = vec4(uColor, smoothstep(0.5, 0.0, d) * uOpacity);
+    }`,
+}));
+scene.add(halo);
+
+// ── Astrolabe armature: engraved rings + instanced ticks + accent arcs ─────
+const armature = new THREE.Group();
+scene.add(armature);
+
+const RING_DEFS = [
+  { r: 1.18, tilt: [Math.PI / 2.6, 0.0,  0.30], ticks: 96,  speed:  0.10, comet: true },
+  { r: 1.38, tilt: [Math.PI / 3.4, 0.0, -0.70], ticks: 64,  speed: -0.07 },
+  { r: 1.58, tilt: [Math.PI / 2.1, 0.5,  1.20], ticks: 128, speed:  0.045 },
+];
+
+// ── Comet arc: single trailing accent arc with a true per-vertex gradient
+// fade (transparent tail -> bright head), color follows the live mode lerp.
+// Built as a raw strip rather than RingGeometry so the fade is explicit. ────
+function makeCometArc(radius, thickness, sweep, segments) {
+  const positions = new Float32Array((segments + 1) * 2 * 3);
+  const progress  = new Float32Array((segments + 1) * 2);
+  for (let i = 0; i <= segments; i++) {
+    const a = (i / segments) * sweep;
+    const cx = Math.cos(a), sx = Math.sin(a);
+    const pr = i / segments; // 0 at tail, 1 at head
+    const vi = i * 2;
+    positions[vi * 3]         = cx * (radius - thickness);
+    positions[vi * 3 + 1]     = sx * (radius - thickness);
+    positions[vi * 3 + 2]     = 0;
+    positions[(vi + 1) * 3]     = cx * (radius + thickness);
+    positions[(vi + 1) * 3 + 1] = sx * (radius + thickness);
+    positions[(vi + 1) * 3 + 2] = 0;
+    progress[vi] = pr;
+    progress[vi + 1] = pr;
+  }
+  const index = [];
+  for (let i = 0; i < segments; i++) {
+    const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+    index.push(a, b, c,  b, d, c);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aProgress', new THREE.BufferAttribute(progress, 1));
+  geo.setIndex(index);
+  const uniforms = { uColor: { value: new THREE.Color(PALETTE.accent) }, uOpacity: { value: 0 } };
+  const mat = new THREE.ShaderMaterial({
+    uniforms, transparent: true, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide,
+    vertexShader: `
+      attribute float aProgress;
+      varying float vProgress;
+      void main() {
+        vProgress = aProgress;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying float vProgress;
+      void main() {
+        float fade = smoothstep(0.0, 1.0, vProgress);
+        gl_FragColor = vec4(uColor, fade * fade * uOpacity);
+      }`,
+  });
+  return new THREE.Mesh(geo, mat);
+}
+
+const rings = RING_DEFS.map(def => {
+  const g = new THREE.Group();      // carries the tilt (state-aligned)
+  const wheel = new THREE.Group();  // spins about the ring's own axis
+  g.add(wheel);
+
+  wheel.add(new THREE.Mesh(
+    new THREE.TorusGeometry(def.r, 0.0022, 6, 160),
+    new THREE.MeshBasicMaterial({ color: PALETTE.steel, transparent: true,
+      opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })
+  ));
+
+  // engraved tick marks — every 8th is a long "cardinal" tick
+  const inst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.0032, 0.026, 0.0032),
+    new THREE.MeshBasicMaterial({ color: PALETTE.steelHi, transparent: true,
+      opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
+    def.ticks
+  );
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
+  const pos = new THREE.Vector3(), scl = new THREE.Vector3();
+  const zAxis = new THREE.Vector3(0, 0, 1);
+  for (let i = 0; i < def.ticks; i++) {
+    const a = (i / def.ticks) * Math.PI * 2;
+    pos.set(Math.cos(a) * def.r, Math.sin(a) * def.r, 0);
+    q.setFromAxisAngle(zAxis, a - Math.PI / 2);  // long axis points radially
+    scl.set(1, i % 8 === 0 ? 1.9 : 1, 1);
+    m4.compose(pos, q, scl);
+    inst.setMatrixAt(i, m4);
+  }
+  wheel.add(inst);
+
+  // single comet arc (only the innermost ring carries it) — mode-colored,
+  // sweeps only when she's actually engaged
+  let arc = null;
+  if (def.comet) {
+    arc = makeCometArc(def.r, 0.011, 0.85, 48);
+    wheel.add(arc);
+  }
+
+  g.rotation.set(def.tilt[0], def.tilt[1], def.tilt[2]);
+  g.userData = { def, wheel, arc, arcOpacity: 0 };
+  armature.add(g);
+  return g;
+});
+
+// ── Mic volume ring ────────────────────────────────────────────────────────
+const volRingMat = new THREE.MeshBasicMaterial({
+  color: PALETTE.accent, transparent: true, opacity: 0,
+  blending: THREE.AdditiveBlending, depthWrite: false,
+});
+const volRing = new THREE.Mesh(new THREE.TorusGeometry(1.08, 0.004, 8, 100), volRingMat);
+scene.add(volRing);
+let volTarget = 0;
+let volAmp    = 0;
+
+// ── Live mic reactivity ─────────────────────────────────────────────────────
+// Independent of the app's own STT pipeline (which reports volume over the
+// websocket as `amplitude` events, above) — this reads the browser's own
+// microphone directly via an AnalyserNode so the orb stays visibly alive
+// even when voice/main.py isn't attached (e.g. a standalone preview). Falls
+// back to a slow synthetic idle pulse if mic access is denied/unavailable.
+let micAmp = 0;
+let micLive = false;
+let backendAttached = false; // set by ws.onopen below — proves voice/main.py is running
+function initMicReactivity() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+  navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+    .then(stream => {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AudioCtx();
+      const resume = () => { if (ctx.state === 'suspended') ctx.resume(); };
+      document.addEventListener('pointerdown', resume, { once: true });
+      document.addEventListener('keydown', resume, { once: true });
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(analyser);
+      const buf = new Uint8Array(analyser.fftSize);
+      micLive = true;
+      (function sample() {
+        requestAnimationFrame(sample);
+        analyser.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+        const rms = Math.sqrt(sum / buf.length);
+        micAmp += (Math.min(rms * 5, 1) - micAmp) * 0.25;
+      })();
+    })
+    .catch(() => { micLive = false; }); // denied/unavailable — synthetic fallback in getMicAmp()
+}
+// Give the websocket a couple seconds to prove voice/main.py is attached
+// (ws.onopen) before falling back to asking the browser/OS for mic
+// permission — avoids the prompt on every normal launch, keeping it only
+// for a standalone preview with no backend loop. Note: this can't wait on
+// an actual 'amplitude' event instead — the backend only emits those while
+// a PTT recording is in progress, which never happens on a passive launch.
+if (VESPER_RENDER_MODE === 'orb') {
+  setTimeout(() => { if (!backendAttached) initMicReactivity(); }, 2000);
+}
+function getMicAmp(tNow) {
+  if (micLive) return micAmp;
+  return REDUCED ? 0.12 : 0.16 + 0.10 * Math.sin(tNow * 0.55); // slow synthetic idle pulse
+}
+
+// ── State choreography ─────────────────────────────────────────────────────
+// energy: core noise intensity · ringMul: armature speed multiplier ·
+// align: rings ease to a flat aligned plane · arc: accent arc opacity
+//
+// Color is driven separately (see MODE_COLORS below): four modes carry a
+// distinct, user-facing color — default (hot blue-white star), listening
+// (her eyes — yellow-green alert), thinking (solar flare), speaking (violet
+// nebula). idle reads as "default"; error keeps its own hardcoded danger red
+// since it isn't one of the four modes. Each mode also has a `coreHi` — a
+// brighter/whiter color for the shader's fresnel rim, since real stars glow
+// whiter at the limb than at the core (see uColorHi in the core shader above).
+const MODE_COLORS = {
+  default:   { core: 0xdce8ff, coreHi: 0xffffff },  // blue-white hot star (Sirius/Vega)
+  listening: { core: 0xc8e64c, coreHi: 0xe8ffb8 },  // her eyes -> pale bright lime rim
+  thinking:  { core: 0xff5a2e, coreHi: 0xffd24a },  // solar flare -> white-hot yellow tip
+  speaking:  { core: 0xb84fff, coreHi: 0xff7fe0 },  // violet nebula -> magenta edge
+};
+const COLOR_LERP_RATE = 0.045; // ~1.2s to settle after a mode switch
+
+const STATES = {
+  idle:      { energy: 0.22, ringMul: 1.0, align: 0, arc: 0.0,  mode: 'default',   pr: 1.00, pa: 0.030, pf: 0.7 },
+  listening: { energy: 0.42, ringMul: 0.3, align: 1, arc: 0.85, mode: 'listening', pr: 0.90, pa: 0.050, pf: 2.2 },
+  thinking:  { energy: 0.85, ringMul: 4.0, align: 0, arc: 0.0,  mode: 'thinking',  pr: 1.10, pa: 0.120, pf: 3.6 },
+  speaking:  { energy: 0.65, ringMul: 1.6, align: 0, arc: 0.30, mode: 'speaking',  pr: 0.95, pa: 0.140, pf: 4.2 },
+  error:     { energy: 0.50, ringMul: 0.4, align: 0, arc: 0.0,  mode: null,        pr: 0.95, pa: 0.050, pf: 1.1 },
+};
+function targetColorFor(s) {
+  const def = STATES[s];
+  if (!def || !def.mode) return PALETTE.danger;
+  return MODE_COLORS[def.mode].core;
+}
+function targetColorForHi(s) {
+  const def = STATES[s];
+  if (!def || !def.mode) return PALETTE.danger;
+  return MODE_COLORS[def.mode].coreHi;
+}
+
+let state = 'idle';
+const cur = { energy: 0.22, ringMul: 1.0, align: 0, pr: 1.0, pa: 0.03, pf: 0.7, paused: 0 };
+const curColor = new THREE.Color(MODE_COLORS.default.core);
+const curColorHi = new THREE.Color(MODE_COLORS.default.coreHi);
+
+function setState(s) {
+  if (!STATES[s]) return;
+  state = s;
+  document.body.dataset.state = s;  // lets pure-CSS HUD accents (waveforms, equalizers) react per state
+  const rs = document.getElementById('rail-state');
+  if (rs) { rs.textContent = s.toUpperCase(); rs.className = 'rail-val ' + s; }
+  const pd = document.getElementById('presence-dot');
+  if (pd) pd.className = s;
+}
+
+// Per-tab remark for the overlay presence strip — dry, one line, Vesper.
+const PRESENCE_REMARKS = {
+  chat:     'Talk if you must. I\'m listening.',
+  notices:  'Things I flagged. You\'re welcome.',
+  finance:  'Your money. Let\'s get this over with.',
+  calendar: 'What\'s coming. Don\'t shoot the messenger.',
+  workspace: 'Drafts and scratch. Nothing here is sent.',
+  settings: 'Knobs and dials. Don\'t break anything.',
+};
+function setPresence(tab) {
+  const el = document.getElementById('presence-remark');
+  if (el) el.textContent = PRESENCE_REMARKS[tab] || 'Modules. Since you insist.';
+}
+
+// ── Render loop ────────────────────────────────────────────────────────────
+let t = 0;
+let lastFrame = 0;
+let lastStutter = 0;
+function animate(nowMs) {
+  requestAnimationFrame(animate);
+  if (REDUCED && nowMs - lastFrame < 33) return;  // ~30 fps under reduced motion
+  lastFrame = nowMs || 0;
+  t += 0.016;
+
+  const paused = document.body.classList.contains('paused') || document.body.classList.contains('silenced');
+  const tgt = STATES[state];
+  const lf = 0.05;
+
+  cur.energy  += ((paused ? 0.08 : (REDUCED ? Math.min(tgt.energy, 0.3) : tgt.energy)) - cur.energy) * lf;
+  cur.ringMul += ((paused || REDUCED ? 0 : tgt.ringMul) - cur.ringMul) * (paused ? 0.03 : lf);
+  cur.align   += (tgt.align - cur.align) * lf;
+  cur.pr      += (tgt.pr - cur.pr) * lf;
+  cur.pa      += (tgt.pa - cur.pa) * lf;
+  cur.pf      += (tgt.pf - cur.pf) * lf;
+  cur.paused  += ((paused ? 1 : 0) - cur.paused) * 0.06;
+  curColor.lerp(new THREE.Color(targetColorFor(state)), COLOR_LERP_RATE);
+  curColorHi.lerp(new THREE.Color(targetColorForHi(state)), COLOR_LERP_RATE);
+  document.documentElement.style.setProperty('--mode-r', Math.round(curColor.r * 255));
+  document.documentElement.style.setProperty('--mode-g', Math.round(curColor.g * 255));
+  document.documentElement.style.setProperty('--mode-b', Math.round(curColor.b * 255));
+
+  // core
+  const micAmp = getMicAmp(t);
+  coreUniforms.uTime.value = t;
+  coreUniforms.uEnergy.value = cur.energy;
+  coreUniforms.uPaused.value = cur.paused;
+  coreUniforms.uColor.value.copy(curColor);
+  coreUniforms.uColorHi.value.copy(curColorHi);
+  const spkPulse = state === 'speaking' ? Math.sin(t * 4.2) * 0.045 : 0;
+  core.scale.setScalar((1 + spkPulse) * (1 + micAmp * 0.10));
+
+  // halo — blended toward the hotter rim color so the sparkle reads
+  // brighter/whiter than the body, like dust lit by a nearby star
+  haloUniforms.uTime.value = t;
+  haloUniforms.uRadius.value = cur.pr;
+  haloUniforms.uPulseAmp.value = REDUCED ? 0.015 : cur.pa;
+  haloUniforms.uPulseFreq.value = cur.pf;
+  haloUniforms.uColor.value.copy(curColor).lerp(curColorHi, 0.4);
+  haloUniforms.uOpacity.value = Math.min(1.25, (0.9 - cur.paused * 0.5) * (1 + micAmp * 0.35));
+  halo.rotation.y += 0.0022 * (paused ? 0.2 : 1);
+
+  // armature: spin each wheel; error state stutters in quantized jolts
+  const stutterStep = state === 'error' && Math.floor(t * 2.5) !== lastStutter;
+  if (stutterStep) lastStutter = Math.floor(t * 2.5);
+  rings.forEach((g, ri) => {
+    const { def, wheel, arc } = g.userData;
+    if (state === 'error') {
+      if (stutterStep) wheel.rotation.z += def.speed > 0 ? 0.11 : -0.11;
+    } else {
+      wheel.rotation.z += def.speed * cur.ringMul * 0.016;
+    }
+    // listening: tilts ease toward a shared visible plane (slightly offset per
+    // ring so they read as concentric dials, not one edge-on line)
+    const a = cur.align;
+    g.rotation.x = def.tilt[0] * (1 - a) + (Math.PI / 2.5 + ri * 0.06) * a;
+    g.rotation.y = def.tilt[1] * (1 - a);
+    g.rotation.z = def.tilt[2] * (1 - a) + ri * 0.4 * a;
+    // single comet arc: fade + independent sweep, color follows live mode
+    if (arc) {
+      g.userData.arcOpacity += (tgt.arc - g.userData.arcOpacity) * 0.06;
+      arc.material.uniforms.uOpacity.value = g.userData.arcOpacity * (1 - cur.paused);
+      arc.material.uniforms.uColor.value.copy(curColorHi);
+      if (!REDUCED) arc.rotation.z += 0.02;
+    }
+  });
+  armature.rotation.y += (paused || REDUCED ? 0 : 0.0006 * cur.ringMul);
+
+  // mic volume ring
+  volAmp += (volTarget - volAmp) * 0.18;
+  volTarget *= 0.82;
+  if (state === 'listening') {
+    volRingMat.color.set(PALETTE.accent);
+    volRingMat.opacity = volAmp * 0.9;
+    volRing.scale.setScalar(1 + volAmp * 0.12);
+  } else if (state === 'speaking') {
+    const spk = 0.5 + 0.5 * Math.sin(t * 4.2);
+    volRingMat.color.set(0x7a55d8);
+    volRingMat.opacity = spk * 0.5;
+    volRing.scale.setScalar(1 + spk * 0.15);
+  } else {
+    volRingMat.opacity = 0;
+    volRing.scale.setScalar(1);
+  }
+
+  renderer.render(scene, camera);
+}
+if (VESPER_RENDER_MODE === 'orb' && !document.body.classList.contains('mini')) animate(0);
+
+// ── Text input bar ─────────────────────────────────────────────────────────
+(function initInput() {
+  const inp = document.getElementById('input-text');
+  const btn = document.getElementById('send-btn');
+  function send() {
+    const text = inp.value.trim();
+    if (!text) return;
+    // no local echo — the server broadcasts the user message to all clients
+    inp.value = '';
+    setState('thinking');
+    vfetch('/input', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text}),
+    }).then(r => {
+      // fetch() only rejects on network failure, not on 4xx/5xx — a bad or
+      // missing session token silently 401s otherwise, and the message
+      // just vanishes with no sign it was ever dropped.
+      if (!r.ok) setState('error');
+    }).catch(() => setState('error'));
+  }
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); send(); }
+  });
+  btn.addEventListener('click', send);
+})();
+
+// ── Side panel ─────────────────────────────────────────────────────────────
+(function initPanel() {
+  const edge  = document.getElementById('panel-edge');
+  const close = document.getElementById('panel-close');
+  const panel = document.getElementById('side-panel');
+  const tabs  = document.querySelectorAll('.ptab');
+  const panes = document.querySelectorAll('.ptab-content');
+
+  function openPanel() {
+    panel.classList.add('open');
+    edge.classList.add('hidden');
+    const activeTab = document.querySelector('.ptab.active');
+    if (activeTab) {
+      const t = activeTab.dataset.tab;
+      setPresence(t);
+      if (t === 'notices') loadNotices();
+      if (t === 'chat') scrollChatToBottom();
+      if (t === 'calendar') loadCalendar();
+      if (t === 'settings') loadSettingsPanel();
+      if (t === 'jobs') loadJobs();
+      if (t === 'workspace') loadWorkspace();
+      if (t === 'heartbeat') loadHeartbeatStatus();
+    }
+  }
+
+  function closePanel() {
+    panel.classList.remove('open');
+    edge.classList.remove('hidden');
+  }
+
+  edge.addEventListener('click', openPanel);
+  close.addEventListener('click', closePanel);
+
+  tabs.forEach(tab => {
+    tab.addEventListener('click', () => {
+      tabs.forEach(t => t.classList.remove('active'));
+      panes.forEach(p => p.classList.remove('active'));
+      tab.classList.add('active');
+      const pane = document.getElementById('ptab-' + tab.dataset.tab);
+      if (pane) pane.classList.add('active');
+      setPresence(tab.dataset.tab);
+      if (tab.dataset.tab === 'notices') loadNotices();
+      if (tab.dataset.tab === 'chat') scrollChatToBottom();
+      if (tab.dataset.tab === 'calendar') loadCalendar();
+      if (tab.dataset.tab === 'settings') loadSettingsPanel();
+      if (tab.dataset.tab === 'jobs') loadJobs();
+      if (tab.dataset.tab === 'workspace') loadWorkspace();
+      if (tab.dataset.tab === 'heartbeat') loadHeartbeatStatus();
+    });
+  });
+
+  // Finance: log expense
+  document.getElementById('finance-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const entry = document.getElementById('fin-entry').value.trim();
+    if (!entry) return;
+    const out = document.getElementById('finance-output');
+    out.textContent = '…';
+    try {
+      const r = await vfetch('/cmd/finance', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({entry}),
+      });
+      const d = await r.json();
+      if (d.message) { out.textContent = d.message; document.getElementById('fin-entry').value = ''; }
+      else out.innerHTML = paneErr(errText(d), "Couldn't log that. Try: 50 food lunch.");
+    } catch (err) {
+      out.innerHTML = paneErr(err.message);
+    }
+  });
+
+  // Finance: summary
+  document.getElementById('fin-summary-btn').addEventListener('click', async () => {
+    const out = document.getElementById('finance-output');
+    out.textContent = '…';
+    try {
+      const r = await vfetch('/cmd/finance');
+      const d = await r.json();
+      if (d.empty) out.innerHTML = paneEmpty('Nothing logged. Impressive restraint, or you forgot.');
+      else if (d.summary) out.textContent = d.summary;
+      else if (errText(d)) out.innerHTML = paneErr(errText(d));
+      else out.innerHTML = paneEmpty('Nothing logged. Impressive restraint, or you forgot.');
+    } catch (err) {
+      out.innerHTML = paneErr(err.message);
+    }
+  });
+
+})();
+
+
+// ── Helpers ────────────────────────────────────────────────────────────────
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// Styled empty state — one dry line, never a raw dump.
+function paneEmpty(msg) {
+  return `<div class="pane-empty">${escHtml(msg)}</div>`;
+}
+// Styled error — Vesper's voice up top, the technical detail kept small and
+// dim underneath so a `{"error": ...}` payload never leaks as raw JSON.
+function paneErr(detail, line) {
+  const d = detail == null ? '' : String(detail);
+  const tail = d ? `<span class="pane-err-detail">${escHtml(d.slice(0, 160))}</span>` : '';
+  return `<div class="pane-empty err">${escHtml(line || "That didn't work. Don't look at me.")}${tail}</div>`;
+}
+// Pull a human string out of a fetch payload / thrown error without ever
+// surfacing the raw object.
+function errText(x) {
+  if (x == null) return '';
+  if (typeof x === 'string') return x;
+  if (x.error) return String(x.error);
+  if (x.message) return String(x.message);
+  return '';
+}
+// Fill a text output pane: result as plain text, otherwise a styled empty or
+// error line (so an error payload is never dumped as-is).
+function fillOut(id, d, emptyLine) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (d && d.result) { el.textContent = d.result; return; }
+  const e = errText(d);
+  el.innerHTML = e ? paneErr(e) : paneEmpty(emptyLine || 'Nothing here yet.');
+}
+
+// ── Chat history ────────────────────────────────────────────────────────────
+const chatHistory = [];
+
+function addChatBubble(role, content) {
+  chatHistory.push({ role, content, ts: Date.now() });
+  // chat strip: newest first (column-reverse pins it to the bottom edge)
+  const strip = document.getElementById('chat-strip');
+  if (strip) {
+    const line = document.createElement('div');
+    line.className = 'strip-line ' + role;
+    line.innerHTML = `<span class="who">${role === 'user' ? 'YOU' : 'VESPER'}</span>${escHtml(content)}`;
+    strip.insertBefore(line, strip.firstChild);
+    while (strip.children.length > 60) strip.removeChild(strip.lastChild);
+  }
+  const hist = document.getElementById('chat-history');
+  if (!hist) return;
+  hist.innerHTML = '';
+  chatHistory.forEach(({ role, content, ts }) => {
+    const div = document.createElement('div');
+    div.className = 'chat-bubble ' + role;
+    const time = new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    div.innerHTML = `<span>${escHtml(content)}</span><span class="bubble-time">${time}</span>`;
+    hist.appendChild(div);
+  });
+  scrollChatToBottom();
+}
+
+function scrollChatToBottom() {
+  const hist = document.getElementById('chat-history');
+  const pane = document.getElementById('ptab-chat');
+  if (pane) pane.scrollTop = pane.scrollHeight;
+  if (hist) hist.scrollTop = hist.scrollHeight;
+}
+
+
+// ── Notices feed ────────────────────────────────────────────────────────────
+async function loadNotices() {
+  const targets = [document.getElementById('notices-list')].filter(Boolean);
+  if (!targets.length) return;
+  try {
+    const r = await vfetch('/cmd/notices');
+    const d = await r.json();
+    const notices = d.notices || [];
+    const unread = notices.filter(n => !n.read).length;
+    const fc = document.getElementById('feed-count');
+    if (fc) fc.textContent = unread ? `· ${unread} unread` : '';
+    const ma = document.getElementById('feed-markall');
+    if (ma) ma.hidden = unread === 0;
+    const ca = document.getElementById('feed-clearall');
+    if (ca) ca.hidden = notices.length === 0;
+    targets.forEach(list => {
+      list.innerHTML = '';
+      if (!notices.length) {
+        list.innerHTML = '<div class="notices-empty">Nothing flagged. Don\'t get used to it.</div>';
+        return;
+      }
+      notices.forEach(n => {
+        const div = document.createElement('div');
+        div.className = 'notice-entry'
+          + (n.read ? '' : ' unread')
+          + (n.level === 'URGENT' ? ' urgent' : '');
+        const ts = new Date(n.ts).toLocaleString([], {
+          month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+        });
+        div.innerHTML = `<span class="notice-time">${ts}</span>${escHtml(n.text || '')}`;
+        const acts = document.createElement('span');
+        acts.className = 'notice-acts';
+        const act = (payload) => {
+          vfetch('/cmd/notices/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload) })
+            .then(() => { loadNotices(); updateNoticeBadge(); }).catch(() => {});
+        };
+        if (!n.read) {
+          const mk = document.createElement('button');
+          mk.className = 'notice-dismiss';
+          mk.textContent = '✓';
+          mk.title = 'Mark as read';
+          mk.onclick = () => act({ id: n.id || n.ts });
+          acts.appendChild(mk);
+        }
+        const del = document.createElement('button');
+        del.className = 'notice-dismiss del';
+        del.textContent = '×';
+        del.title = 'Delete';
+        del.onclick = () => act({ id: n.id || n.ts, delete: true });
+        acts.appendChild(del);
+        div.appendChild(acts);
+        list.appendChild(div);
+      });
+    });
+  } catch (e) {
+    targets.forEach(list => {
+      list.innerHTML = '<div class="notices-empty">Notices won\'t load right now.</div>';
+    });
+  }
+}
+
+async function updateNoticeBadge() {
+  try {
+    const r = await vfetch('/cmd/notices');
+    const d = await r.json();
+    const unread = (d.notices || []).filter(n => !n.read).length;
+    const badge = document.getElementById('notice-badge');
+    if (badge) badge.classList.toggle('visible', unread > 0);
+  } catch (_) {}
+}
+updateNoticeBadge();
+setInterval(updateNoticeBadge, 60000);
+
+
+// ── Boot checklist ───────────────────────────────────────────────────────────
+// One row per subsystem probe. Rows are staggered on arrival, so the
+// animation is cosmetic but every mark reflects a resolved probe. Failures
+// stay expanded with their error and never block boot.
+const BOOT_MARKS = { ok: '✓', fail: '✕', skip: '–' };
+
+async function runBootChecklist() {
+  const el = document.getElementById('boot-checklist');
+  let checks;
+  try {
+    const resp = await fetch('/cmd/boot-checks');
+    checks = (await resp.json()).checks || [];
+  } catch (err) {
+    return; // endpoint unreachable; the orb still works
+  }
+  if (!checks.length) return;
+
+  el.hidden = false;
+  el.innerHTML = '';
+  const anyFailed = checks.some(c => c.status === 'fail');
+
+  checks.forEach((c, i) => {
+    const row = document.createElement('div');
+    row.className = 'boot-row';
+    row.dataset.status = c.status;
+    row.style.animationDelay = (i * 180) + 'ms';
+
+    const mark = document.createElement('span');
+    mark.className = 'boot-mark';
+    mark.textContent = BOOT_MARKS[c.status] || '–';
+
+    const label = document.createElement('span');
+    label.className = 'boot-label';
+    label.textContent = c.label;
+
+    const detail = document.createElement('span');
+    detail.className = 'boot-detail';
+    detail.textContent = c.detail;
+
+    row.append(mark, label, detail);
+    el.appendChild(row);
+
+    if (c.status === 'fail' && c.error) {
+      const err = document.createElement('div');
+      err.className = 'boot-error';
+      err.textContent = c.error;
+      el.appendChild(err);
+    }
+  });
+
+  // Hold on screen long enough to actually read; failures linger longer still.
+  const settle = checks.length * 180 + (anyFailed ? 6000 : 3200);
+  setTimeout(() => {
+    el.dataset.dissolving = '1';
+    setTimeout(() => { el.hidden = true; el.dataset.dissolving = '0'; }, 620);
+  }, settle);
+}
+
+runBootChecklist();
+
+
+// ── WebSocket ──────────────────────────────────────────────────────────────
+(function connect() {
+  const ws = new WebSocket(`ws://${location.host}/ws?t=${encodeURIComponent(VESPER_TOKEN)}`);
+  ws.onopen = () => {
+    backendAttached = true;
+    setConn(true);
+    vfetch('/cmd/killswitch').then(r => r.json()).then(d => setPaused(!!d.paused)).catch(() => {});
+    updateNoticeBadge();
+  };
+  ws.onmessage = ({ data }) => {
+    const ev = JSON.parse(data);
+    if (ev.type === 'state') {
+      setState(ev.value);
+    } else if (ev.type === 'message') {
+      const content = ev.content ?? '';
+      addChatBubble(ev.role || 'assistant', content);
+    } else if (ev.type === 'tool') {
+      showToolActivity(ev);
+    } else if (ev.type === 'amplitude') {
+      volTarget = Math.min((ev.value || 0) * 10, 1.0);
+    } else if (ev.type === 'viseme') {
+      window.dispatchEvent(new CustomEvent('vesper:viseme', { detail: ev }));
+    } else if (ev.type === 'emotion') {
+      window.dispatchEvent(new CustomEvent('vesper:emotion', { detail: ev }));
+    } else if (ev.type === 'confirm') {
+      showConfirmCard(ev);
+    } else if (ev.type === 'confirm_resolved') {
+      hideConfirmCard(ev.id);
+    } else if (ev.type === 'killswitch') {
+      setPaused(!!ev.paused);
+    } else if (ev.type === 'busy_state') {
+      setBusyState(ev);
+    } else if (ev.type === 'usage') {
+      updateUsage(ev);
+    } else if (ev.type === 'notice' || ev.type === 'notice_read') {
+      updateNoticeBadge();
+      loadNotices();  // feed rail is always on screen now
+    } else if (ev.type === 'data_changed') {
+      // Panes already refetch when their tab is opened; this covers the
+      // tab that is open when the data moves under it.
+      const active = document.querySelector('.ptab.active');
+      const openTab = active ? active.dataset.tab : null;
+      if (ev.scope === 'calendar' && openTab === 'calendar') loadCalendar();
+    }
+  };
+  const ping = setInterval(() => ws.readyState === 1 && ws.send('ping'), 20000);
+  ws.onclose = () => { clearInterval(ping); setConn(false); setTimeout(connect, 2000); };
+})();
+
+// ── Connection indicator + tool activity ticker ────────────────────────────
+function setConn(up) {
+  const el = document.getElementById('conn-status');
+  if (!el) return;
+  el.textContent = up ? '● LINKED' : '○ OFFLINE';
+  el.classList.toggle('online', up);
+  el.classList.toggle('offline', !up);
+}
+
+function showToolActivity(ev) {
+  // rolling three-line tool log in the feed rail
+  const el = document.getElementById('tool-ticker');
+  if (!el) return;
+  const line = document.createElement('div');
+  line.className = 'tool-line' + (ev.status === 'done' ? ' done' : '');
+  line.textContent = (ev.status === 'done' ? '✓ ' : '▸ ') + (ev.name || '')
+    + (ev.status !== 'done' && ev.args_summary ? ' ' + ev.args_summary : '');
+  el.insertBefore(line, el.firstChild);
+  while (el.children.length > 3) el.removeChild(el.lastChild);
+}
+
+// Restore conversation after a reload (once, not on reconnect)
+vfetch('/cmd/history?n=50').then(r => r.json()).then(d => {
+  (d.messages || []).forEach(m => addChatBubble(m.role || 'assistant', m.content || ''));
+}).catch(() => {});
+
+// ── Safety rails: confirm card, kill switch, usage tally ───────────────────
+const confirmCard = document.getElementById('confirm-card');
+let confirmId = null, confirmTimer = null;
+function showConfirmCard(ev) {
+  confirmId = ev.id;
+  document.getElementById('confirm-tool').textContent = ev.tool || '';
+  document.getElementById('confirm-args').textContent = ev.args_summary || '';
+  confirmCard.hidden = false;
+  const ring = document.getElementById('confirm-countdown');
+  const t0 = Date.now(), total = (ev.timeout_s || 30) * 1000;
+  clearInterval(confirmTimer);
+  ring.style.setProperty('--pct', '360deg');
+  confirmTimer = setInterval(() => {
+    const left = Math.max(0, 1 - (Date.now() - t0) / total);
+    ring.style.setProperty('--pct', (left * 360) + 'deg');
+    if (left <= 0) hideConfirmCard(confirmId);
+  }, 100);
+}
+function hideConfirmCard(id) {
+  if (id && confirmId && id !== confirmId) return;
+  confirmId = null;
+  clearInterval(confirmTimer);
+  confirmCard.hidden = true;
+}
+function voteConfirm(approve) {
+  if (!confirmId) return;
+  vfetch('/cmd/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: confirmId, approve }) }).catch(() => {});
+  hideConfirmCard(confirmId);
+}
+document.getElementById('confirm-approve').onclick = () => voteConfirm(true);
+document.getElementById('confirm-deny').onclick = () => voteConfirm(false);
+document.addEventListener('keydown', (e) => {
+  if (confirmCard.hidden) return;
+  if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+  if (matchesHotkey(e, VESPER_HOTKEYS.confirmYes)) voteConfirm(true);
+  if (matchesHotkey(e, VESPER_HOTKEYS.confirmNo) || e.code === 'Escape') voteConfirm(false);
+});
+
+const pauseBtn = document.getElementById('pause-toggle');
+const pausedChip = document.getElementById('paused-chip');
+let isPaused = false;
+function setPaused(p) {
+  isPaused = p;
+  pausedChip.hidden = !p;
+  pauseBtn.classList.toggle('active', p);
+  document.body.classList.toggle('paused', p);
+}
+pauseBtn.onclick = () => {
+  vfetch('/cmd/killswitch', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paused: !isPaused }) })
+    .then(r => r.json()).then(d => setPaused(!!d.paused)).catch(() => {});
+};
+vfetch('/cmd/killswitch').then(r => r.json()).then(d => setPaused(!!d.paused)).catch(() => {});
+
+// Live "silenced" indicator: driven by busy_state WS events from the heartbeat's
+// activity-awareness gate (voice/heartbeat.py _broadcast_busy). Shows which app
+// is holding proactive output; hides when it closes. Also dims the orb (like
+// killswitch pause) and swaps the top state subtitle so the primary readout —
+// not just this rail chip — reflects that PTT is currently gated off.
+const rsSub = document.getElementById('rail-state-sub');
+let rsSubDefault = rsSub ? rsSub.textContent : '';
+function setBusyState(ev) {
+  const sec = document.getElementById('busy-sec');
+  const hair = document.getElementById('busy-hair');
+  const sub = document.getElementById('busy-sub');
+  const busy = !!(ev && ev.busy);
+  document.body.classList.toggle('silenced', busy);
+  if (rsSub) rsSub.textContent = busy ? (ev.proc ? 'silenced · ' + ev.proc : 'silenced') : rsSubDefault;
+  if (!sec) return;
+  sec.hidden = !busy;
+  if (hair) hair.hidden = !busy;
+  if (sub) sub.textContent = busy ? (ev.proc ? 'silenced · ' + ev.proc : 'silenced') : '—';
+}
+
+const usageEl = document.getElementById('usage-readout');
+function updateUsage(ev) {
+  const tok = (ev.today_in || 0) + (ev.today_out || 0);
+  const tokStr = tok >= 1000 ? (tok / 1000).toFixed(1) + 'K' : String(tok);
+  usageEl.textContent = '$' + (ev.today_cost || 0).toFixed(4) + ' · ' + tokStr + ' TOK';
+}
+vfetch('/cmd/usage').then(r => r.json()).then(d => {
+  const t = d.today || {};
+  updateUsage({ today_cost: t.cost_usd, today_in: t.input_tokens, today_out: t.output_tokens });
+  const w = document.getElementById('usage-week');
+  if (w && d.week) w.textContent = '7-day $' + (d.week.cost_usd || 0).toFixed(4);
+}).catch(() => {});
+
+// ── Perimeter rails boot ────────────────────────────────────────────────────
+(function initRails() {
+  vfetch('/cmd/llm/status').then(r => r.json()).then(d => {
+    const el = document.getElementById('backend-readout');
+    if (el) el.textContent = (d.backend || '—') + (d.model ? ' · ' + d.model : '');
+  }).catch(() => {});
+  vfetch('/cmd/settings').then(r => r.json()).then(c => {
+    const hb = document.getElementById('hb-readout');
+    if (hb) hb.textContent = (c.heartbeat_enabled === false ? 'off' : 'running')
+      + ' · quiet ' + (c.quiet_hours_start || '22:00') + '–' + (c.quiet_hours_end || '09:00');
+    if (rsSub && c.ptt_key) { rsSub.textContent = `hold [${c.ptt_key}] to talk`; rsSubDefault = rsSub.textContent; }
+  }).catch(() => {});
+  // Per-task cadence now replaces the old single global interval (see
+  // voice/heartbeat.py _SCHEDULE) -- this call also re-syncs the busy/
+  // silence rail indicator to the backend's actual current state,
+  // correcting a stale WS-driven value left over from before a
+  // reload/restart (see loadHeartbeatStatus).
+  loadHeartbeatStatus().catch(() => {});
+  loadNotices();
+  const ma = document.getElementById('feed-markall');
+  if (ma) ma.onclick = () => {
+    vfetch('/cmd/notices/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ all: true }) })
+      .then(() => { loadNotices(); updateNoticeBadge(); }).catch(() => {});
+  };
+  const ca = document.getElementById('feed-clearall');
+  if (ca) ca.onclick = () => {
+    if (!confirm('Delete every notice? This can\'t be undone.')) return;
+    vfetch('/cmd/notices/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ all: true, delete: true }) })
+      .then(() => { loadNotices(); updateNoticeBadge(); }).catch(() => {});
+  };
+  // Esc closes the modules overlay
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    const p = document.getElementById('side-panel');
+    if (p && p.classList.contains('open')) {
+      p.classList.remove('open');
+      const edge = document.getElementById('panel-edge');
+      if (edge) edge.classList.remove('hidden');
+    }
+  });
+})();
+
+// ── HUD clock ──────────────────────────────────────────────────────────────
+(function initClock() {
+  const timeEl = document.getElementById('clock-time');
+  const dateEl = document.getElementById('clock-date');
+  const DAYS   = ['SUN','MON','TUE','WED','THU','FRI','SAT'];
+  const MONTHS = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+  function tick() {
+    const n = new Date();
+    timeEl.textContent = n.getHours().toString().padStart(2,'0') + ':' + n.getMinutes().toString().padStart(2,'0');
+    dateEl.textContent = DAYS[n.getDay()] + ' ' + n.getDate() + ' ' + MONTHS[n.getMonth()];
+  }
+  tick();
+  setInterval(tick, 1000);
+})();
+
+// ── Capability gating ────────────────────────────────────────────────────────
+(async function gateCapabilities() {
+  try {
+    const r = await vfetch('/cmd/capabilities');
+    const d = await r.json();
+    document.querySelectorAll('.ptab[data-requires]').forEach(tab => {
+      const need = tab.dataset.requires;
+      if (!d[need]) {
+        tab.disabled = true;
+        tab.title = need === 'scripts'
+          ? 'requires .claude/scripts (Claude Code agent layer) — not present in this install'
+          : 'requires a configured vault';
+        tab.style.opacity = '0.35';
+        tab.style.cursor = 'not-allowed';
+      }
+    });
+  } catch (_) {}
+})();
+
+// ── Calendar ───────────────────────────────────────────────────────────────
+
+// Show a "Reconnect" button per Google account whose cached sign-in has
+// gone dead (test-mode refresh tokens expire ~weekly). The button runs
+// Google's consent flow, which opens a browser window on the machine
+// running Vesper.
+async function refreshGoogleAuth() {
+  const card = document.getElementById('google-reconnect-card');
+  const list = document.getElementById('google-reconnect-list');
+  if (!card || !list) return;
+  let accounts = [];
+  try {
+    const d = await (await vfetch('/cmd/google/status')).json();
+    accounts = d.accounts || [];
+  } catch (_) { card.style.display = 'none'; return; }
+  const broken = accounts.filter(a => a.needs_reconnect);
+  if (!broken.length) { card.style.display = 'none'; list.innerHTML = ''; return; }
+  list.innerHTML = '';
+  broken.forEach(a => {
+    const row = document.createElement('div');
+    row.className = 'cal-event';
+    row.innerHTML = `<span class="cal-event-title">${escHtml(a.account)} — ${escHtml(a.detail || 'expired')}</span>`;
+    const btn = document.createElement('button');
+    btn.className = 'pill-btn';
+    btn.textContent = 'Reconnect ' + a.account;
+    btn.addEventListener('click', () => reconnectGoogle(a.account, btn));
+    row.appendChild(btn);
+    list.appendChild(row);
+  });
+  card.style.display = '';
+}
+
+async function reconnectGoogle(account, btn) {
+  const original = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'opening browser…';
+  try {
+    const d = await (await vfetch('/cmd/google/reconnect', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ account }),
+    })).json();
+    if (d.ok) { loadCalendar(); return; }
+    btn.textContent = 'failed — retry';
+  } catch (_) {
+    btn.textContent = 'failed — retry';
+  }
+  btn.disabled = false;
+}
+
+// Calendar starts arrive as 'YYYY-MM-DD' (all-day) or a full RFC3339
+// datetime with offset (timed). Render both as readable local text.
+function fmtCalStart(start) {
+  if (!start) return '';
+  const s = String(start);
+  if (!s.includes('T')) {
+    const [y, m, d] = s.split('-').map(Number);
+    if (!y || !m || !d) return s;
+    return new Date(y, m - 1, d).toLocaleDateString([], {
+      weekday: 'short', month: 'short', day: 'numeric',
+    });
+  }
+  const dt = new Date(s);
+  if (isNaN(dt)) return s;
+  return dt.toLocaleString([], {
+    weekday: 'short', month: 'short', day: 'numeric',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+}
+
+// ── Calendar grid: month / week view over /cmd/calendar ───────────────────
+const calState = { view: 'month', anchor: new Date(), sel: null, events: [] };
+
+function calPad2(n) { return String(n).padStart(2, '0'); }
+function calDateKey(d) { return `${d.getFullYear()}-${calPad2(d.getMonth() + 1)}-${calPad2(d.getDate())}`; }
+function calMondayIdx(d) { return (d.getDay() + 6) % 7; }
+
+function calGridDays(view, anchor) {
+  const out = [];
+  if (view === 'week') {
+    const s = new Date(anchor); s.setDate(s.getDate() - calMondayIdx(s));
+    for (let i = 0; i < 7; i++) { const d = new Date(s); d.setDate(d.getDate() + i); out.push(d); }
+    return out;
+  }
+  const f = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+  f.setDate(f.getDate() - calMondayIdx(f));
+  for (let i = 0; i < 42; i++) { const d = new Date(f); d.setDate(d.getDate() + i); out.push(d); }
+  return out;
+}
+
+// /cmd/calendar takes days_back/days relative to now; widen the window to
+// span whatever grid the current view+anchor needs, plus a day of slack.
+function calWindow(view, anchor) {
+  const days = calGridDays(view, anchor);
+  const first = days[0], last = days[days.length - 1];
+  const DAY = 86400000;
+  const now = new Date();
+  const mid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return {
+    days_back: Math.max(0, Math.ceil((mid - first) / DAY) + 1),
+    days: Math.max(1, Math.ceil((last - mid) / DAY) + 2),
+  };
+}
+
+function calStartParts(start) {
+  const s = String(start || '');
+  if (!s) return { dateKey: '', hm: null };
+  if (!s.includes('T')) return { dateKey: s.slice(0, 10), hm: null };
+  const dt = new Date(s);
+  if (isNaN(dt)) return { dateKey: s.slice(0, 10), hm: null };
+  return { dateKey: calDateKey(dt), hm: `${calPad2(dt.getHours())}:${calPad2(dt.getMinutes())}` };
+}
+
+function calBucket(events) {
+  const by = {};
+  (events || []).forEach(ev => {
+    const p = calStartParts(ev.start || ev.date || '');
+    if (!p.dateKey) return;
+    (by[p.dateKey] = by[p.dateKey] || []).push(Object.assign({ _hm: p.hm }, ev));
+  });
+  Object.values(by).forEach(list => list.sort((a, b) => (a._hm || '').localeCompare(b._hm || '')));
+  return by;
+}
+
+function calPeriodLabel() {
+  const a = calState.anchor;
+  if (calState.view === 'week') {
+    const d = calGridDays('week', a), f = d[0], l = d[6];
+    const mo = x => x.toLocaleDateString([], { month: 'short' });
+    return `${mo(f)} ${f.getDate()} – ${mo(l)} ${l.getDate()}, ${l.getFullYear()}`;
+  }
+  return a.toLocaleDateString([], { month: 'long', year: 'numeric' });
+}
+
+function renderCalGrid() {
+  const host = document.getElementById('cal-grid');
+  if (!host) return;
+  const label = document.getElementById('cal-period');
+  if (label) label.textContent = calPeriodLabel();
+  const tog = document.getElementById('cal-view-toggle');
+  if (tog) tog.textContent = calState.view === 'month' ? 'Month' : 'Week';
+
+  const by = calBucket(calState.events);
+  const todayKey = calDateKey(new Date());
+  const days = calGridDays(calState.view, calState.anchor);
+  host.innerHTML = '';
+  const grid = document.createElement('div');
+  grid.className = calState.view === 'month' ? 'cal-grid-month' : 'cal-grid-week';
+
+  if (calState.view === 'month') {
+    ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].forEach(n => {
+      const h = document.createElement('div'); h.className = 'cal-dow'; h.textContent = n; grid.appendChild(h);
+    });
+    const mon = calState.anchor.getMonth();
+    days.forEach(d => {
+      const key = calDateKey(d);
+      const cell = document.createElement('div');
+      cell.className = 'cal-cell' + (d.getMonth() !== mon ? ' dim' : '')
+        + (key === todayKey ? ' today' : '') + (key === calState.sel ? ' sel' : '');
+      const evs = by[key] || [];
+      let html = `<span class="cal-cell-num">${d.getDate()}</span>`;
+      evs.slice(0, 3).forEach(ev => {
+        html += `<div class="cal-chip${ev._hm ? '' : ' allday'}">`
+          + escHtml((ev._hm ? ev._hm + ' ' : '') + (ev.summary || '')) + '</div>';
+      });
+      if (evs.length > 3) html += `<div class="cal-more">+${evs.length - 3}</div>`;
+      cell.innerHTML = html;
+      cell.addEventListener('click', () => selectCalDay(key));
+      grid.appendChild(cell);
+    });
+  } else {
+    days.forEach(d => {
+      const key = calDateKey(d);
+      const col = document.createElement('div');
+      col.className = 'cal-wcol' + (key === todayKey ? ' today' : '') + (key === calState.sel ? ' sel' : '');
+      let html = `<div class="cal-wcol-head">${d.toLocaleDateString([], { weekday: 'short' })}<b>${d.getDate()}</b></div>`;
+      (by[key] || []).forEach(ev => {
+        html += '<div class="cal-wchip">'
+          + escHtml((ev._hm ? ev._hm + ' ' : '') + (ev.summary || '')) + '</div>';
+      });
+      col.innerHTML = html;
+      col.addEventListener('click', () => selectCalDay(key));
+      grid.appendChild(col);
+    });
+  }
+  host.appendChild(grid);
+  renderCalDayDetail();
+}
+
+function selectCalDay(key) {
+  calState.sel = (calState.sel === key) ? null : key;
+  renderCalGrid();
+}
+
+function renderCalDayDetail() {
+  const box = document.getElementById('cal-daydetail');
+  if (!box) return;
+  if (!calState.sel) { box.hidden = true; box.innerHTML = ''; return; }
+  const evs = calBucket(calState.events)[calState.sel] || [];
+  const d = new Date(calState.sel + 'T00:00:00');
+  let html = `<div class="cal-daydetail"><h4>`
+    + escHtml(d.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })) + '</h4>';
+  if (!evs.length) html += '<div class="row">Nothing scheduled.</div>';
+  evs.forEach(ev => {
+    const time = ev._hm ? `<b>${ev._hm}</b> ` : '<b>all day</b> ';
+    const loc = ev.location ? ' · ' + escHtml(ev.location) : '';
+    html += `<div class="row">${time}${escHtml(ev.summary || '(no title)')}${loc}</div>`;
+  });
+  box.innerHTML = html + '</div>';
+  box.hidden = false;
+}
+
+async function loadCalendarGrid() {
+  const host = document.getElementById('cal-grid');
+  if (!host) return;
+  const w = calWindow(calState.view, calState.anchor);
+  try {
+    const r = await vfetch(`/cmd/calendar?days_back=${w.days_back}&days=${w.days}`);
+    const d = await r.json();
+    if (errText(d)) { host.innerHTML = paneErr(errText(d), 'Calendar won\'t answer.'); return; }
+    calState.events = d.events || [];
+    renderCalGrid();
+  } catch (_) {
+    host.innerHTML = paneErr(null, 'Calendar\'s offline. Try later.');
+  }
+}
+
+function calShift(dir) {
+  const a = new Date(calState.anchor);
+  if (calState.view === 'week') a.setDate(a.getDate() + dir * 7);
+  else a.setMonth(a.getMonth() + dir);
+  calState.anchor = a;
+  loadCalendarGrid();
+}
+
+document.getElementById('cal-view-toggle')?.addEventListener('click', () => {
+  calState.view = calState.view === 'month' ? 'week' : 'month';
+  loadCalendarGrid();
+});
+document.getElementById('cal-prev')?.addEventListener('click', () => calShift(-1));
+document.getElementById('cal-next')?.addEventListener('click', () => calShift(1));
+document.getElementById('cal-today')?.addEventListener('click', () => {
+  calState.anchor = new Date(); calState.sel = null; loadCalendarGrid();
+});
+
+async function loadCalendar() {
+  refreshGoogleAuth();
+  loadCalendarGrid();
+  const list = document.getElementById('calendar-list');
+  if (!list) return;
+  list.innerHTML = '<div class="notices-empty">one moment…</div>';
+  try {
+    const r = await vfetch('/cmd/calendar');
+    const d = await r.json();
+    list.innerHTML = '';
+    if (errText(d)) { list.innerHTML = paneErr(errText(d), 'Calendar won\'t answer.'); return; }
+    const events = d.events || [];
+    if (!events.length) { list.innerHTML = '<div class="notices-empty">Nothing scheduled. Enjoy it.</div>'; return; }
+    events.forEach(ev => {
+      const div = document.createElement('div');
+      div.className = 'cal-event';
+      const title = ev.summary || ev.title || ev.name || '(no title)';
+      const start = ev.start || ev.date || ev.datetime || '';
+      div.innerHTML = `<span class="cal-event-time">${escHtml(fmtCalStart(start))}</span><span class="cal-event-title">${escHtml(title)}</span>`;
+      list.appendChild(div);
+    });
+  } catch (_) {
+    list.innerHTML = paneErr(null, 'Calendar\'s offline. Try later.');
+  }
+
+  const remindersList = document.getElementById('reminders-list');
+  if (remindersList) {
+    remindersList.innerHTML = '<div class="notices-empty">one moment…</div>';
+    try {
+      const r = await vfetch('/cmd/reminders');
+      const d = await r.json();
+      remindersList.innerHTML = '';
+      if (errText(d)) {
+        remindersList.innerHTML = paneErr(errText(d), 'Reminders won\'t load.');
+      } else {
+        const reminders = d.reminders || [];
+        if (!reminders.length) {
+          remindersList.innerHTML = '<div class="notices-empty">Nothing due. For now.</div>';
+        } else {
+          reminders.forEach(rem => {
+            const div = document.createElement('div');
+            div.className = 'cal-event';
+            const due = (rem.due || '').slice(0, 10);
+            div.innerHTML = `<span class="cal-event-time">${escHtml(due)}</span><span class="cal-event-title">${escHtml(rem.title || '(no title)')}</span>`;
+            remindersList.appendChild(div);
+          });
+        }
+      }
+    } catch (_) {
+      remindersList.innerHTML = paneErr(null, 'Reminders won\'t load.');
+    }
+  }
+
+  const tasksList = document.getElementById('tasks-list');
+  if (!tasksList) return;
+  tasksList.innerHTML = '<div class="notices-empty">one moment…</div>';
+  try {
+    const r = await vfetch('/cmd/tasks');
+    const d = await r.json();
+    tasksList.innerHTML = '';
+    if (!d.vault_configured) {
+      tasksList.innerHTML = '<div class="notices-empty">No vault set. Fix that in Cfg.</div>';
+      return;
+    }
+    const tasks = d.tasks || [];
+    if (!tasks.length) { tasksList.innerHTML = '<div class="notices-empty">No deadlines. For now.</div>'; return; }
+    tasks.forEach(t => {
+      const row = document.createElement('div');
+      row.className = 'task-row' + (t.done ? ' done' : '');
+      row.innerHTML = `<div class="task-check">${t.done ? '✓' : ''}</div><div class="task-name">${escHtml(t.text)}</div>`;
+      tasksList.appendChild(row);
+    });
+  } catch (_) {
+    tasksList.innerHTML = paneErr(null, 'Deadlines won\'t load.');
+  }
+}
+document.getElementById('cal-refresh-btn')?.addEventListener('click', loadCalendar);
+
+// ── Settings panel ─────────────────────────────────────────────────────────
+// Shared save helper: POST one key to /cmd/settings and flash a save-hint.
+async function _saveSetting(key, value, hintEl) {
+  try {
+    const res = await vfetch('/cmd/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, value }),
+    });
+    if (hintEl) {
+      hintEl.textContent = res.ok ? 'saved' : 'error';
+      hintEl.className = 'settings-save-hint' + (res.ok ? ' saved' : '');
+      setTimeout(() => { hintEl.textContent = ''; hintEl.className = 'settings-save-hint'; }, 1800);
+    }
+    return res.ok;
+  } catch (_) { return false; }
+}
+
+// ── Jobs panel ───────────────────────────────────────────────────────────────
+// Table of job-alert postings accumulated by the heartbeat scan
+// (voice/jobs.py). Sortable columns, status + free-text filters; row actions
+// call /cmd/jobs/draft (LLM draft into drafts/active/), /cmd/jobs/update.
+// "All" hides dismissed rows — pick the Dismissed filter to see them.
+const JOBS_COLS = [
+  { key: 'title',      label: 'Title' },
+  { key: 'company',    label: 'Company' },
+  { key: 'location',   label: 'Location' },
+  { key: 'remote',     label: 'Mode' },
+  { key: 'source',     label: 'Source' },
+  { key: 'status',     label: 'Status' },
+  { key: 'first_seen', label: 'Seen' },
+];
+let _jobsRows = [];
+let _jobsSort = { key: 'first_seen', dir: -1 };
+
+async function loadJobs() {
+  const out = document.getElementById('jobs-output');
+  try {
+    const r = await vfetch('/cmd/jobs/list');
+    const d = await r.json();
+    _jobsRows = d.jobs || [];
+    renderJobs();
+    if (out) out.textContent = '';
+  } catch (err) {
+    if (out) out.innerHTML = paneErr(err.message, "Jobs won't load.");
+  }
+}
+
+function _jobsFiltered() {
+  const status = document.getElementById('jobs-status-filter').value;
+  const q = document.getElementById('jobs-text-filter').value.trim().toLowerCase();
+  let rows = _jobsRows.slice();
+  if (status === 'all') rows = rows.filter(j => j.status !== 'dismissed');
+  else rows = rows.filter(j => j.status === status);
+  if (q) rows = rows.filter(j =>
+    (j.title || '').toLowerCase().includes(q) ||
+    (j.company || '').toLowerCase().includes(q));
+  const { key, dir } = _jobsSort;
+  rows.sort((a, b) => String(a[key] || '').localeCompare(String(b[key] || '')) * dir);
+  return rows;
+}
+
+async function _jobAction(id, action, btn) {
+  const out = document.getElementById('jobs-output');
+  const prevLabel = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '…'; }
+  try {
+    let r;
+    if (action === 'draft') {
+      r = await vfetch('/cmd/jobs/draft', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+    } else {
+      r = await vfetch('/cmd/jobs/update', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, status: action }),
+      });
+    }
+    const d = await r.json();
+    if (r.ok) {
+      if (out) out.textContent = action === 'draft'
+        ? `Draft written: drafts/active/${d.name}` : '';
+      await loadJobs();
+    } else if (out) {
+      out.innerHTML = paneErr(errText(d), "That didn't work.");
+    }
+  } catch (err) {
+    if (out) out.innerHTML = paneErr(err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = prevLabel; }
+  }
+}
+
+function renderJobs() {
+  const head = document.getElementById('jobs-head');
+  const body = document.getElementById('jobs-body');
+  if (!head || !body) return;
+  head.innerHTML = '';
+  JOBS_COLS.forEach(col => {
+    const th = document.createElement('th');
+    th.style.cssText = 'text-align:left; padding:6px 8px; cursor:pointer; ' +
+      'border-bottom:1px solid rgba(255,255,255,0.12); white-space:nowrap;';
+    const arrow = _jobsSort.key === col.key ? (_jobsSort.dir > 0 ? ' ↑' : ' ↓') : '';
+    th.textContent = col.label + arrow;
+    th.addEventListener('click', () => {
+      if (_jobsSort.key === col.key) _jobsSort.dir *= -1;
+      else _jobsSort = { key: col.key, dir: 1 };
+      renderJobs();
+    });
+    head.appendChild(th);
+  });
+  head.appendChild(document.createElement('th'));   // actions column
+
+  const rows = _jobsFiltered();
+  body.innerHTML = '';
+  if (!rows.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = JOBS_COLS.length + 1;
+    td.className = 'notices-empty';
+    td.style.padding = '10px 8px';
+    td.textContent = 'Nothing here. Either the scan found nothing, or you cleared it all.';
+    tr.appendChild(td); body.appendChild(tr);
+    return;
+  }
+  rows.forEach(j => {
+    const tr = document.createElement('tr');
+    JOBS_COLS.forEach(col => {
+      const td = document.createElement('td');
+      td.style.cssText = 'padding:6px 8px; border-bottom:1px solid rgba(255,255,255,0.06);';
+      if (col.key === 'title' && j.link) {
+        const a = document.createElement('a');
+        a.href = j.link; a.target = '_blank'; a.rel = 'noopener';
+        a.textContent = j.title || '(untitled)';
+        td.appendChild(a);
+      } else if (col.key === 'first_seen') {
+        td.textContent = String(j.first_seen || '').slice(0, 10);
+      } else {
+        td.textContent = j[col.key] || '';
+      }
+      tr.appendChild(td);
+    });
+    const act = document.createElement('td');
+    act.style.cssText = 'padding:6px 8px; border-bottom:1px solid rgba(255,255,255,0.06); white-space:nowrap;';
+    const actWrap = document.createElement('div');
+    actWrap.style.cssText = 'display:flex; gap:4px;';
+    [['Draft', 'draft'], ['Applied', 'applied'], ['Dismiss', 'dismissed']].forEach(([label, action]) => {
+      const b = document.createElement('button');
+      b.className = 'pill-btn';
+      b.textContent = label;
+      b.addEventListener('click', () => _jobAction(j.id, action, b));
+      actWrap.appendChild(b);
+    });
+    act.appendChild(actWrap);
+    tr.appendChild(act);
+    body.appendChild(tr);
+  });
+}
+
+document.getElementById('jobs-refresh-btn')?.addEventListener('click', loadJobs);
+document.getElementById('jobs-status-filter')?.addEventListener('change', renderJobs);
+document.getElementById('jobs-text-filter')?.addEventListener('input', renderJobs);
+
+// ── Heartbeat panel ──────────────────────────────────────────────────────────
+// Per-task cadence/last-run + the busy/silence gate (voice/heartbeat.py
+// status_snapshot(), GET /cmd/heartbeat/status). Also the fix for a stale
+// "silenced" rail chip: the rail only updates on busy_state WS pushes, which
+// fire on transition only -- a page reload or backend restart between
+// transitions leaves the old value showing, so this call also re-syncs it.
+const HB_TASK_LABELS = {
+  job_alerts: 'Job alerts',
+  morning_briefing: 'Morning briefing',
+  evening_wrap: 'Evening wrap',
+  nudges: 'Nudges',
+  gcal_sync: 'Calendar sync',
+  github_digest: 'GitHub digest',
+  urgent_email: 'Urgent email',
+  deadline_import: 'Deadline import',
+  deadline_thresholds: 'Deadline thresholds',
+  git_todo_summary: 'Git/todo summary',
+  build_watch: 'Build watch',
+  vault_daily_rollup: 'Vault daily rollup',
+  reminder_nags: 'Reminder nags',
+};
+
+function _hbFmtAgo(iso) {
+  if (!iso) return 'never';
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 60) return s + 's ago';
+  if (s < 3600) return Math.round(s / 60) + 'm ago';
+  return Math.round(s / 3600) + 'h ago';
+}
+
+function _hbFmtIn(s) {
+  if (s == null) return '—';
+  if (s <= 0) return 'due now';
+  if (s < 60) return s + 's';
+  if (s < 3600) return Math.round(s / 60) + 'm';
+  return Math.round(s / 3600) + 'h';
+}
+
+function renderHeartbeatTasks(tasks) {
+  const body = document.getElementById('hb-body');
+  if (!body) return;
+  body.innerHTML = '';
+  if (!tasks.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 5;
+    td.style.cssText = 'padding:10px 8px;';
+    td.innerHTML = paneEmpty('No tasks reported — heartbeat may be disabled or not yet running.');
+    tr.appendChild(td);
+    body.appendChild(tr);
+    return;
+  }
+  tasks.forEach(t => {
+    const tr = document.createElement('tr');
+    [
+      HB_TASK_LABELS[t.name] || t.name,
+      t.enabled ? 'enabled' : 'disabled',
+      t.cadence_label || ('every ' + t.interval_minutes + 'm'),
+      _hbFmtAgo(t.last_run),
+      _hbFmtIn(t.due_in_seconds),
+    ].forEach((val, i) => {
+      const td = document.createElement('td');
+      td.style.cssText = 'padding:6px 8px; border-bottom:1px solid rgba(255,255,255,0.06);';
+      if (i === 1 && !t.enabled) td.style.color = 'var(--text-dim)';
+      td.textContent = val;
+      tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  });
+}
+
+async function loadHeartbeatStatus() {
+  const out = document.getElementById('hb-output');
+  const busyEl = document.getElementById('hb-busy-readout');
+  try {
+    const r = await vfetch('/cmd/heartbeat/status');
+    const d = await r.json();
+    setBusyState({ busy: d.busy, proc: d.busy_proc });
+    if (busyEl) busyEl.textContent = d.busy ? ('Silenced · ' + (d.busy_proc || '—')) : 'Not silenced';
+    renderHeartbeatTasks(d.tasks || []);
+    const hb = document.getElementById('hb-readout');
+    if (hb && d.tasks && d.tasks.length) {
+      const active = d.tasks.filter(t => t.enabled).length;
+      hb.textContent = hb.textContent.replace(/^(running|off)/, `${active}/${d.tasks.length} tasks`);
+    }
+    if (out) out.textContent = '';
+  } catch (err) {
+    if (out) out.innerHTML = paneErr(err.message, "Heartbeat status won't load.");
+  }
+}
+
+document.getElementById('hb-refresh-btn')?.addEventListener('click', loadHeartbeatStatus);
+
+// Curated "Activity awareness" group appended to the Cfg tab: an enable toggle
+// (activity_awareness_enabled) + an editable chip list of exe names
+// (silence_when_running), added via a free-text field. Persisted with one
+// POST /cmd/settings per change.
+async function _renderActivityAwareness(conf, container) {
+  let procs = Array.isArray(conf.silence_when_running) ? conf.silence_when_running.slice() : [];
+
+  // Discovered-apps autocomplete, same Start Menu scan _renderPcControl uses
+  // (GET /cmd/pc-control/apps -> voice/tools/pc_control.py::discover_apps),
+  // but offering exe basenames (what silence_when_running actually stores,
+  // e.g. "Discord.exe") rather than the spoken names PC control shows.
+  // Best-effort: an empty or failed scan just means no suggestions, not a
+  // broken editor -- manual entry always still works.
+  let discoveredExeNames = [];
+  try {
+    const dr = await vfetch('/cmd/pc-control/apps');
+    if (dr.ok) {
+      const dd = await dr.json();
+      const apps = Array.isArray(dd.apps) ? dd.apps : [];
+      const seen = new Set();
+      apps.forEach(a => {
+        const base = String(a.target || '').split(/[\\/]/).pop();
+        if (base && base.toLowerCase().endsWith('.exe') && !seen.has(base.toLowerCase())) {
+          seen.add(base.toLowerCase());
+          discoveredExeNames.push(base);
+        }
+      });
+    }
+  } catch (_) { /* no suggestions available */ }
+
+  const group = document.createElement('div');
+  group.style.cssText = 'margin-top:8px; padding-top:14px; border-top:1px solid rgba(255,255,255,0.08);';
+
+  const header = document.createElement('div');
+  header.className = 'settings-field-label';
+  header.textContent = 'Activity awareness';
+  header.style.cssText = 'font-weight:600; margin-bottom:10px;';
+  group.appendChild(header);
+
+  // Enable toggle
+  const toggleWrap = document.createElement('label');
+  toggleWrap.style.cssText = 'display:flex; align-items:center; gap:8px; margin-bottom:6px; cursor:pointer;';
+  const toggle = document.createElement('input');
+  toggle.type = 'checkbox';
+  toggle.checked = conf.activity_awareness_enabled === true;
+  const toggleText = document.createElement('span');
+  toggleText.className = 'settings-field-label';
+  toggleText.textContent = 'Auto-silence while these apps run';
+  const toggleHint = document.createElement('span');
+  toggleHint.className = 'settings-save-hint';
+  toggleWrap.append(toggle, toggleText, toggleHint);
+  group.appendChild(toggleWrap);
+  toggle.addEventListener('change', () => _saveSetting('activity_awareness_enabled', toggle.checked, toggleHint));
+
+  // Chip list of current exes
+  const chipsEl = document.createElement('div');
+  chipsEl.style.cssText = 'display:flex; flex-wrap:wrap; gap:6px; margin:8px 0;';
+  group.appendChild(chipsEl);
+
+  const listHint = document.createElement('div');
+  listHint.className = 'settings-save-hint';
+
+  const persist = () => _saveSetting('silence_when_running', procs, listHint);
+  function renderChips() {
+    chipsEl.innerHTML = '';
+    if (!procs.length) {
+      const empty = document.createElement('div');
+      empty.className = 'notices-empty';
+      empty.textContent = 'No apps yet. Add one below.';
+      chipsEl.appendChild(empty);
+      return;
+    }
+    procs.forEach((p, i) => {
+      const chip = document.createElement('span');
+      chip.className = 'profile-chip';
+      chip.style.cssText = 'display:inline-flex; align-items:center; gap:6px;';
+      const icon = document.createElement('img');
+      icon.className = 'app-icon';
+      icon.src = '/cmd/icon?target=' + encodeURIComponent(p);
+      icon.alt = '';
+      icon.onerror = () => { icon.style.display = 'none'; };
+      chip.appendChild(icon);
+      chip.append(document.createTextNode(p));
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.textContent = '✕';
+      x.style.cssText = 'background:none; border:none; color: var(--text-dim); cursor:pointer; padding:0; font-size:12px; line-height:1;';
+      x.addEventListener('click', () => { procs.splice(i, 1); renderChips(); persist(); });
+      chip.appendChild(x);
+      chipsEl.appendChild(chip);
+    });
+  }
+
+  // Add row: free-text input (with discovered-apps autocomplete) + add button
+  const addRow = document.createElement('div');
+  addRow.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap; align-items:center;';
+  const freeInput = document.createElement('input');
+  freeInput.className = 'settings-input';
+  freeInput.type = 'text';
+  freeInput.placeholder = discoveredExeNames.length
+    ? 'exe name (e.g. game.exe) — start typing to search'
+    : 'exe name (e.g. game.exe)';
+  freeInput.style.flex = '1';
+  const datalistId = 'activity-awareness-discovered-' + Math.random().toString(36).slice(2);
+  const datalist = document.createElement('datalist');
+  datalist.id = datalistId;
+  discoveredExeNames.forEach(n => {
+    const opt = document.createElement('option');
+    opt.value = n;
+    datalist.appendChild(opt);
+  });
+  freeInput.setAttribute('list', datalistId);
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'pill-btn';
+  addBtn.textContent = 'add';
+  addRow.append(freeInput, addBtn);
+  group.append(datalist, addRow, listHint);
+
+  function addExe(raw) {
+    const exe = _normExe(raw);
+    if (!exe || procs.includes(exe)) return;
+    procs.push(exe);
+    renderChips();
+    persist();
+  }
+  addBtn.addEventListener('click', () => {
+    addExe(freeInput.value);
+    freeInput.value = '';
+  });
+  freeInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); addExe(freeInput.value); freeInput.value = ''; }
+  });
+
+  renderChips();
+  container.appendChild(group);
+}
+
+
+// "Job alerts" group on the Cfg tab: enable toggle (job_alerts_enabled, gates
+// voice/heartbeat.py _check_job_alerts), editable sender-domain chip list
+// (job_alert_senders — same chip pattern as silence_when_running), a
+// lookback-days number field (job_alert_lookback_days), and an optional
+// Google-account label (job_alert_account) to scan a second Gmail inbox.
+async function _renderJobAlerts(conf, container) {
+  let senders = Array.isArray(conf.job_alert_senders) ? conf.job_alert_senders.slice() : [];
+
+  const group = document.createElement('div');
+  group.style.cssText = 'margin-top:8px; padding-top:14px; border-top:1px solid rgba(255,255,255,0.08);';
+
+  const header = document.createElement('div');
+  header.className = 'settings-field-label';
+  header.textContent = 'Job alerts';
+  header.style.cssText = 'font-weight:600; margin-bottom:10px;';
+  group.appendChild(header);
+
+  const toggleWrap = document.createElement('label');
+  toggleWrap.style.cssText = 'display:flex; align-items:center; gap:8px; margin-bottom:6px; cursor:pointer;';
+  const toggle = document.createElement('input');
+  toggle.type = 'checkbox';
+  toggle.checked = conf.job_alerts_enabled === true;
+  const toggleText = document.createElement('span');
+  toggleText.className = 'settings-field-label';
+  toggleText.textContent = 'Track job-alert emails (Jobs tab)';
+  const toggleHint = document.createElement('span');
+  toggleHint.className = 'settings-save-hint';
+  toggleWrap.append(toggle, toggleText, toggleHint);
+  group.appendChild(toggleWrap);
+  toggle.addEventListener('change', () => _saveSetting('job_alerts_enabled', toggle.checked, toggleHint));
+
+  const chipsEl = document.createElement('div');
+  chipsEl.style.cssText = 'display:flex; flex-wrap:wrap; gap:6px; margin:8px 0;';
+  group.appendChild(chipsEl);
+
+  const listHint = document.createElement('div');
+  listHint.className = 'settings-save-hint';
+  const persist = () => _saveSetting('job_alert_senders', senders, listHint);
+
+  function renderChips() {
+    chipsEl.innerHTML = '';
+    if (!senders.length) {
+      const empty = document.createElement('div');
+      empty.className = 'notices-empty';
+      empty.textContent = 'No sender domains. Add one below.';
+      chipsEl.appendChild(empty);
+      return;
+    }
+    senders.forEach((s, i) => {
+      const chip = document.createElement('span');
+      chip.className = 'profile-chip';
+      chip.style.cssText = 'display:inline-flex; align-items:center; gap:6px;';
+      chip.append(document.createTextNode(s));
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.textContent = '✕';
+      x.style.cssText = 'background:none; border:none; color: var(--text-dim); cursor:pointer; padding:0; font-size:12px; line-height:1;';
+      x.addEventListener('click', () => { senders.splice(i, 1); renderChips(); persist(); });
+      chip.appendChild(x);
+      chipsEl.appendChild(chip);
+    });
+  }
+
+  const addRow = document.createElement('div');
+  addRow.style.cssText = 'display:flex; gap:6px; align-items:center;';
+  const domInput = document.createElement('input');
+  domInput.className = 'settings-input';
+  domInput.type = 'text';
+  domInput.placeholder = 'sender domain (e.g. linkedin.com)';
+  domInput.style.flex = '1';
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'pill-btn';
+  addBtn.textContent = 'add';
+  addRow.append(domInput, addBtn);
+  group.append(addRow, listHint);
+
+  function addDomain(raw) {
+    const dom = (raw || '').trim().toLowerCase().replace(/^@/, '');
+    if (!dom || senders.includes(dom)) return;
+    senders.push(dom);
+    renderChips();
+    persist();
+  }
+  addBtn.addEventListener('click', () => { addDomain(domInput.value); domInput.value = ''; });
+  domInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); addDomain(domInput.value); domInput.value = ''; }
+  });
+
+  const daysWrap = document.createElement('div');
+  daysWrap.style.cssText = 'margin-top:10px;';
+  const daysLbl = document.createElement('div');
+  daysLbl.className = 'settings-field-label';
+  daysLbl.textContent = 'Lookback (days)';
+  const daysInput = document.createElement('input');
+  daysInput.className = 'settings-input';
+  daysInput.type = 'number';
+  daysInput.min = '1';
+  daysInput.value = String(conf.job_alert_lookback_days ?? 3);
+  const daysHint = document.createElement('div');
+  daysHint.className = 'settings-save-hint';
+  daysWrap.append(daysLbl, daysInput, daysHint);
+  group.appendChild(daysWrap);
+  const saveDays = () => {
+    const v = parseInt(daysInput.value, 10);
+    if (Number.isFinite(v) && v >= 1) _saveSetting('job_alert_lookback_days', v, daysHint);
+  };
+  daysInput.addEventListener('change', saveDays);
+  daysInput.addEventListener('blur', saveDays);
+
+  const acctWrap = document.createElement('div');
+  acctWrap.style.cssText = 'margin-top:10px;';
+  const acctLbl = document.createElement('div');
+  acctLbl.className = 'settings-field-label';
+  acctLbl.textContent = 'Google account (blank = primary)';
+  const acctInput = document.createElement('input');
+  acctInput.className = 'settings-input';
+  acctInput.type = 'text';
+  acctInput.placeholder = 'e.g. jobs';
+  acctInput.value = conf.job_alert_account || '';
+  const acctHint = document.createElement('div');
+  acctHint.className = 'settings-save-hint';
+  acctWrap.append(acctLbl, acctInput, acctHint);
+  group.appendChild(acctWrap);
+  const saveAcct = () => _saveSetting('job_alert_account', acctInput.value.trim(), acctHint);
+  acctInput.addEventListener('change', saveAcct);
+  acctInput.addEventListener('blur', saveAcct);
+
+  renderChips();
+  container.appendChild(group);
+}
+
+// "PC control" group on the Cfg tab: editable name → launch-target map
+// (pc_control_apps — voice/tools/pc_control.py::launch_app is allowlist-only,
+// so only apps listed here can be launched by voice). Each row shows
+// "name → target"; add via two free-text inputs, same persist-on-change
+// pattern as the chip-list groups above.
+async function _renderPcControl(conf, container) {
+  let apps = (conf.pc_control_apps && typeof conf.pc_control_apps === 'object') ? { ...conf.pc_control_apps } : {};
+
+  // Start Menu scan for autocomplete (GET /cmd/pc-control/apps ->
+  // voice/tools/pc_control.py::discover_apps). Best-effort: an empty or
+  // failed scan just means no suggestions, not a broken editor -- manual
+  // entry always still works.
+  let discovered = [];
+  try {
+    const dr = await vfetch('/cmd/pc-control/apps');
+    if (dr.ok) {
+      const dd = await dr.json();
+      discovered = Array.isArray(dd.apps) ? dd.apps : [];
+    }
+  } catch (_) { /* no suggestions available */ }
+  const discoveredByName = new Map(discovered.map(a => [String(a.name).toLowerCase(), a.target]));
+
+  const group = document.createElement('div');
+  group.style.cssText = 'margin-top:8px; padding-top:14px; border-top:1px solid rgba(255,255,255,0.08);';
+
+  const header = document.createElement('div');
+  header.className = 'settings-field-label';
+  header.textContent = 'PC control — allowed apps';
+  header.style.cssText = 'font-weight:600; margin-bottom:10px;';
+  group.appendChild(header);
+
+  const hint = document.createElement('div');
+  hint.className = 'notices-empty';
+  hint.style.cssText = 'margin-bottom:8px; font-size:11px;';
+  hint.textContent = discovered.length
+    ? `Only apps listed here can be launched by voice ("launch spotify"). ${discovered.length} app(s) found on this PC — start typing to pick one, or enter a custom name/target.`
+    : 'Only apps listed here can be launched by voice ("launch spotify"). ' +
+      'Target is whatever os.startfile() can open: an exe on PATH, a full path, or a URI like spotify:.';
+  group.appendChild(hint);
+
+  const listEl = document.createElement('div');
+  listEl.style.cssText = 'display:flex; flex-direction:column; gap:6px; margin:8px 0;';
+  group.appendChild(listEl);
+
+  const saveHint = document.createElement('div');
+  saveHint.className = 'settings-save-hint';
+
+  const persist = () => _saveSetting('pc_control_apps', apps, saveHint);
+
+  function renderRows() {
+    listEl.innerHTML = '';
+    const names = Object.keys(apps).sort();
+    if (!names.length) {
+      const empty = document.createElement('div');
+      empty.className = 'notices-empty';
+      empty.textContent = 'No apps configured yet. Add one below.';
+      listEl.appendChild(empty);
+      return;
+    }
+    names.forEach(name => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex; align-items:center; gap:8px;';
+      const label = document.createElement('span');
+      label.className = 'profile-chip';
+      label.style.cssText = 'display:inline-flex; align-items:center; gap:6px; flex:1; overflow:hidden;';
+      const icon = document.createElement('img');
+      icon.className = 'app-icon';
+      icon.src = '/cmd/icon?target=' + encodeURIComponent(apps[name]);
+      icon.alt = '';
+      icon.onerror = () => { icon.style.display = 'none'; };
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = name;
+      nameSpan.style.fontWeight = '600';
+      const targetSpan = document.createElement('span');
+      targetSpan.textContent = ' \u2192 ' + apps[name];
+      targetSpan.style.cssText = 'color: var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
+      label.append(icon, nameSpan, targetSpan);
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.textContent = '\u2715';
+      x.style.cssText = 'background:none; border:none; color: var(--text-dim); cursor:pointer; padding:0; font-size:12px; line-height:1;';
+      x.addEventListener('click', () => { delete apps[name]; renderRows(); persist(); });
+      row.append(label, x);
+      listEl.appendChild(row);
+    });
+  }
+
+  const addRow = document.createElement('div');
+  addRow.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap; align-items:center;';
+  const nameInput = document.createElement('input');
+  nameInput.className = 'settings-input';
+  nameInput.type = 'text';
+  nameInput.placeholder = 'spoken name (e.g. spotify) — start typing to search';
+  nameInput.style.flex = '1';
+  // Discovered-apps autocomplete: datalist gives native browser search-as-you-type;
+  // picking (or exactly matching) a discovered name autofills the target below,
+  // which stays a normal editable field for anything not found or overridden.
+  const datalistId = 'pc-control-discovered-' + Math.random().toString(36).slice(2);
+  const datalist = document.createElement('datalist');
+  datalist.id = datalistId;
+  discovered.forEach(a => {
+    const opt = document.createElement('option');
+    opt.value = a.name;
+    datalist.appendChild(opt);
+  });
+  nameInput.setAttribute('list', datalistId);
+  nameInput.addEventListener('input', () => {
+    const match = discoveredByName.get(nameInput.value.trim().toLowerCase());
+    if (match) targetInput.value = match;
+  });
+  const targetInput = document.createElement('input');
+  targetInput.className = 'settings-input';
+  targetInput.type = 'text';
+  targetInput.placeholder = 'launch target (e.g. spotify: or C:\\path\\app.exe)';
+  targetInput.style.flex = '2';
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'pill-btn';
+  addBtn.textContent = 'add';
+  addRow.append(nameInput, targetInput, addBtn);
+  group.append(datalist, addRow, saveHint);
+
+  function addApp() {
+    const name = nameInput.value.trim().toLowerCase();
+    const target = targetInput.value.trim();
+    if (!name || !target) return;
+    apps[name] = target;
+    renderRows();
+    persist();
+    nameInput.value = '';
+    targetInput.value = '';
+    nameInput.focus();
+  }
+  addBtn.addEventListener('click', addApp);
+  [nameInput, targetInput].forEach(inp => {
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addApp(); } });
+  });
+
+  renderRows();
+  container.appendChild(group);
+}
+
+
+// Maps a browser KeyboardEvent.code to the exact key-name string
+// voice/keys.py::NAMED_VK understands. Modifier-only presses are held as
+// prefixes by the recorder rather than recorded as the main key.
+const CODE_TO_KEYNAME = {
+  Backspace: 'backspace', Tab: 'tab', Enter: 'enter',
+  ShiftLeft: 'shift_l', ShiftRight: 'shift_r',
+  ControlLeft: 'ctrl_l', ControlRight: 'ctrl_r',
+  AltLeft: 'alt_l', AltRight: 'alt_r',
+  Escape: 'esc', Space: 'space',
+  PageUp: 'page_up', PageDown: 'page_down', End: 'end', Home: 'home',
+  ArrowLeft: 'left', ArrowUp: 'up', ArrowRight: 'right', ArrowDown: 'down',
+  Delete: 'delete',
+  MetaLeft: 'cmd_l', MetaRight: 'cmd_r',
+  Backquote: '`', Minus: '-', Equal: '=',
+  BracketLeft: '[', BracketRight: ']', Backslash: '\\',
+  Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/',
+};
+for (let i = 0; i <= 9; i++) CODE_TO_KEYNAME['Digit' + i] = String(i);
+for (let i = 0; i < 26; i++) CODE_TO_KEYNAME['Key' + String.fromCharCode(65 + i)] = String.fromCharCode(97 + i);
+for (let i = 1; i <= 24; i++) CODE_TO_KEYNAME['F' + i] = 'f' + i;
+for (let i = 0; i <= 9; i++) CODE_TO_KEYNAME['Numpad' + i] = 'numpad' + i;
+CODE_TO_KEYNAME.NumpadMultiply = 'numpad_multiply';
+CODE_TO_KEYNAME.NumpadAdd      = 'numpad_add';
+CODE_TO_KEYNAME.NumpadSubtract = 'numpad_subtract';
+CODE_TO_KEYNAME.NumpadDecimal  = 'numpad_decimal';
+CODE_TO_KEYNAME.NumpadDivide   = 'numpad_divide';
+CODE_TO_KEYNAME.NumLock        = 'numlock';
+
+// Mirrors voice/keys.py::is_down, including its exactness rule: a binding
+// matches only when modifiers it does NOT name are up, so binding both 'f'
+// and 'shift+f' doesn't fire both on shift+f.
+const MODIFIER_CODES = new Set([
+  'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
+  'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight',
+]);
+
+function matchesHotkey(e, spec) {
+  if (!spec) return false;
+  const parts = spec.toLowerCase().split('+').map(s => s.trim()).filter(Boolean);
+  if (!parts.length) return false;
+  const main = parts.pop();
+  const mods = new Set(parts);
+  if (CODE_TO_KEYNAME[e.code] !== main) return false;
+  return e.ctrlKey  === mods.has('ctrl')
+      && e.shiftKey === mods.has('shift')
+      && e.altKey   === mods.has('alt')
+      && e.metaKey  === mods.has('win');
+}
+
+// The 5 rebindable keys in the app. unbindable: true means an "unbind"
+// button is offered (saves ""); ptt_key omits it because _vk_code("")
+// crashes the PTT poll loop server-side.
+const KEYBINDS = [
+  { key: 'ptt_key',                     label: 'Push-to-talk',                    unbindable: false },
+  { key: 'screen_read_capture_hotkey',  label: 'Screen-read: capture',            unbindable: true  },
+  { key: 'screen_read_ask_hotkey',      label: 'Screen-read: ask',                unbindable: true  },
+  { key: 'screen_read_copy_hotkey',     label: 'Screen-read: copy last answer',   unbindable: true  },
+  { key: 'screen_read_dismiss_hotkey',  label: 'Screen-read: dismiss overlay',    unbindable: true  },
+  { key: 'ui_dock_hotkey',              label: 'Dock orb',                        unbindable: true  },
+  { key: 'ui_undock_hotkey',            label: 'Undock orb',                      unbindable: true  },
+  { key: 'ui_confirm_yes_hotkey',       label: 'Confirm: yes',                    unbindable: true  },
+  { key: 'ui_confirm_no_hotkey',        label: 'Confirm: no',                     unbindable: true  },
+];
+
+// "Keybinds" group on the Cfg tab: press-to-record rebinding for the 5 keys
+// in KEYBINDS. Values round-trip through the same /cmd/settings patch path
+// as every other setting (widened to allow these keys in
+// voice/ui_server.py::_SETTINGS_ALLOWED).
+async function _renderKeybinds(conf, container) {
+  const values = {};
+  KEYBINDS.forEach(b => { values[b.key] = conf[b.key] || ''; });
+
+  const group = document.createElement('div');
+  group.style.cssText = 'margin-top:8px; padding-top:14px; border-top:1px solid rgba(255,255,255,0.08);';
+
+  const header = document.createElement('div');
+  header.className = 'settings-field-label';
+  header.textContent = 'Keybinds';
+  header.style.cssText = 'font-weight:600; margin-bottom:10px;';
+  group.appendChild(header);
+
+  const rowEls = {};
+
+  function conflictsFor(bindKey) {
+    const v = values[bindKey];
+    if (!v) return [];
+    return KEYBINDS.filter(b => b.key !== bindKey && values[b.key] === v).map(b => b.label);
+  }
+
+  function refreshConflictWarnings() {
+    KEYBINDS.forEach(b => {
+      const others = conflictsFor(b.key);
+      rowEls[b.key].warn.textContent = others.length ? `also bound to: ${others.join(', ')}` : '';
+    });
+  }
+
+  KEYBINDS.forEach(({ key, label, unbindable }) => {
+    const row = document.createElement('div');
+    row.className = 'app-row';
+    row.style.cssText = 'display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;';
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'app-row-name';
+    nameEl.style.flex = '1';
+    nameEl.textContent = label;
+
+    const badge = document.createElement('span');
+    badge.className = 'profile-chip';
+    badge.textContent = values[key] ? values[key].toUpperCase() : '(unbound)';
+
+    const changeBtn = document.createElement('button');
+    changeBtn.type = 'button';
+    changeBtn.className = 'pill-btn';
+    changeBtn.textContent = 'Change';
+
+    const hint = document.createElement('span');
+    hint.className = 'settings-save-hint';
+
+    const warn = document.createElement('span');
+    warn.style.cssText = 'font-size:11px; color:#e0a030; width:100%;';
+
+    row.append(nameEl, badge, changeBtn);
+
+    if (unbindable) {
+      const unbindBtn = document.createElement('button');
+      unbindBtn.type = 'button';
+      unbindBtn.className = 'pill-btn';
+      unbindBtn.textContent = '✕';
+      unbindBtn.title = 'Unbind';
+      unbindBtn.addEventListener('click', async () => {
+        values[key] = '';
+        badge.textContent = '(unbound)';
+        await _saveSetting(key, '', hint);
+        refreshConflictWarnings();
+      });
+      row.appendChild(unbindBtn);
+    }
+
+    row.append(hint, warn);
+    group.appendChild(row);
+    rowEls[key] = { badge, warn };
+
+    changeBtn.addEventListener('click', () => {
+      const prevLabel = changeBtn.textContent;
+      changeBtn.textContent = 'press a key…';
+      changeBtn.disabled = true;
+
+      function cleanup() {
+        document.removeEventListener('keydown', onKeydown, true);
+        changeBtn.textContent = prevLabel;
+        changeBtn.disabled = false;
+      }
+      function onKeydown(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.code === 'Escape') { cleanup(); return; }
+        // A modifier on its own isn't a binding yet -- keep waiting for the
+        // main key so "shift+f" can be pressed as one chord.
+        if (MODIFIER_CODES.has(e.code)) {
+          warn.textContent = '';
+          return;
+        }
+        const base = CODE_TO_KEYNAME[e.code];
+        if (!base) {
+          warn.textContent = 'unsupported key, try another';
+          return; // stay in recording mode
+        }
+        const prefix = [];
+        if (e.ctrlKey)  prefix.push('ctrl');
+        if (e.shiftKey) prefix.push('shift');
+        if (e.altKey)   prefix.push('alt');
+        if (e.metaKey)  prefix.push('win');
+        const name = prefix.concat(base).join('+');
+        cleanup();
+        values[key] = name;
+        badge.textContent = name.toUpperCase();
+        _saveSetting(key, name, hint);
+        refreshConflictWarnings();
+      }
+      document.addEventListener('keydown', onKeydown, true);
+    });
+  });
+
+  refreshConflictWarnings();
+  container.appendChild(group);
+}
+
+
+// Creates one labeled settings field (text/number/select), wires
+// change/blur -> POST /cmd/settings, and appends it to `container`.
+// Returns {ctrl, wrap} so callers needing cross-field behavior (e.g. the
+// Voice section's engine-conditional visibility) can hold onto the control.
+function _appendField(container, conf, { key, label, type, opts }) {
+  const val = conf[key] ?? '';
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'margin-bottom:14px;';
+  const lbl = document.createElement('div');
+  lbl.className = 'settings-field-label';
+  lbl.textContent = label;
+  let ctrl;
+  if (type === 'select') {
+    ctrl = document.createElement('select');
+    ctrl.className = 'settings-select';
+    (opts || []).forEach(o => {
+      const opt = document.createElement('option');
+      opt.value = o; opt.textContent = o;
+      if (o === String(val)) opt.selected = true;
+      ctrl.appendChild(opt);
+    });
+  } else {
+    ctrl = document.createElement('input');
+    ctrl.className = 'settings-input';
+    ctrl.type = type;
+    ctrl.value = String(val);
+  }
+  ctrl.dataset.key = key;
+  const hint = document.createElement('div');
+  hint.className = 'settings-save-hint';
+  hint.id = 'hint-' + key;
+  async function saveField() {
+    let v = ctrl.value;
+    if (type === 'number') v = parseFloat(v);
+    try {
+      const res = await vfetch('/cmd/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key, value: v }),
+      });
+      hint.textContent = res.ok ? 'saved' : 'error';
+      hint.className = 'settings-save-hint' + (res.ok ? ' saved' : '');
+      setTimeout(() => { hint.textContent = ''; hint.className = 'settings-save-hint'; }, 1800);
+    } catch (_) {}
+  }
+  ctrl.addEventListener('change', saveField);
+  if (type !== 'select') ctrl.addEventListener('blur', saveField);
+  wrap.append(lbl, ctrl, hint);
+  container.appendChild(wrap);
+  return { ctrl, wrap };
+}
+
+// Generic collapsible section for the Config tab's accordion layout.
+// renderBody(bodyEl) populates the section (can be async, e.g. sections
+// that fetch status text or the PC-control discover_apps() list).
+async function _renderAccordionSection(container, { title, defaultOpen }, renderBody) {
+  const section = document.createElement('div');
+  section.className = 'acc-section';
+
+  const head = document.createElement('div');
+  head.className = 'acc-head' + (defaultOpen ? ' open' : '');
+  const name = document.createElement('span');
+  name.className = 'acc-name';
+  name.textContent = title;
+  const chev = document.createElement('span');
+  chev.className = 'acc-chev';
+  chev.textContent = '▸';
+  head.append(name, chev);
+
+  const body = document.createElement('div');
+  body.className = 'acc-body' + (defaultOpen ? ' open' : '');
+
+  head.addEventListener('click', () => {
+    head.classList.toggle('open');
+    body.classList.toggle('open');
+  });
+
+  section.append(head, body);
+  container.appendChild(section);
+  await renderBody(body);
+}
+
+async function _loadLlmStatus(el) {
+  if (!el) return;
+  try {
+    const r = await vfetch('/cmd/llm/status');
+    const d = await r.json();
+    el.textContent = `${d.backend} · ${d.model || '—'} · ${d.available ? 'online' : 'offline'}`;
+  } catch (_) { el.textContent = 'backend won\'t answer.'; }
+}
+
+async function _loadWeatherStatus(el) {
+  if (!el) return;
+  try {
+    const r = await vfetch('/cmd/weather');
+    if (r.ok) {
+      const d = await r.json();
+      el.textContent = `${d.city}: ${d.temp_c}°C, ${d.desc} · humidity ${d.humidity}%`;
+    } else if (r.status === 400) {
+      el.textContent = "No city set. I'm not guessing your weather.";
+    } else {
+      const d = await r.json();
+      el.textContent = errText(d) || 'No weather right now.';
+    }
+  } catch (_) { el.textContent = 'No weather right now.'; }
+}
+
+let _settingsPanelGeneration = 0;
+
+async function loadSettingsPanel() {
+  // openPanel() and each tab's click handler can both call this (e.g.
+  // opening the panel while it's already showing Config re-triggers a
+  // load alongside the tab click's own load) -- _renderAccordionSection
+  // appends its header immediately but awaits its body, so two concurrent
+  // runs interleave and duplicate every section. This generation token
+  // makes a superseded run stop appending as soon as a newer one starts.
+  const myGeneration = ++_settingsPanelGeneration;
+  const accEl = document.getElementById('settings-accordion');
+  if (!accEl) return;
+  accEl.innerHTML = '';
+  let conf;
+  try {
+    const r = await vfetch('/cmd/settings');
+    conf = await r.json();
+  } catch (_) {
+    if (myGeneration === _settingsPanelGeneration) accEl.innerHTML = paneErr(null, 'Settings won\'t load.');
+    return;
+  }
+  if (myGeneration !== _settingsPanelGeneration) return;
+
+  const section = async (opts, renderBody) => {
+    if (myGeneration !== _settingsPanelGeneration) return;
+    await _renderAccordionSection(accEl, opts, renderBody);
+  };
+
+  section({ title: 'Identity & Vault', defaultOpen: true }, async (body) => {
+    _appendField(body, conf, { key: 'user_name', label: 'Display name', type: 'text' });
+    _appendField(body, conf, { key: 'vault_path', label: 'Obsidian vault folder (optional)', type: 'text' });
+    _appendField(body, conf, { key: 'city', label: 'City (weather)', type: 'text' });
+    const wx = document.createElement('div');
+    wx.id = 'settings-weather-status';
+    wx.className = 'panel-output';
+    wx.style.cssText = 'font-size:12px; min-height:16px; margin:-4px 0 14px;';
+    body.appendChild(wx);
+    _appendField(body, conf, { key: 'timezone_offset_hours', label: 'UTC offset (hours)', type: 'number' });
+    await _loadWeatherStatus(wx);
+  });
+
+  section({ title: 'Voice', defaultOpen: false }, async (body) => {
+    let engineCtrl = null;
+    const dependentWraps = [];
+    [
+      { key: 'tts_engine', label: 'TTS engine', type: 'select', opts: ['chatterbox', 'edge', 'kokoro', 'elevenlabs'] },
+      { key: 'tts_chatterbox_device', label: 'Chatterbox device', type: 'select', opts: ['cuda', 'cpu'], showIf: 'chatterbox' },
+      { key: 'tts_chatterbox_voice_path', label: 'Chatterbox voice clone (.wav)', type: 'text', showIf: 'chatterbox' },
+      { key: 'elevenlabs_voice_id', label: 'ElevenLabs voice ID', type: 'text', showIf: 'elevenlabs' },
+      { key: 'elevenlabs_batch_chars', label: 'ElevenLabs batch size (chars)', type: 'number', showIf: 'elevenlabs' },
+    ].forEach(f => {
+      const { ctrl, wrap } = _appendField(body, conf, f);
+      if (f.key === 'tts_engine') engineCtrl = ctrl;
+      if (f.showIf) dependentWraps.push({ wrap, showIf: f.showIf });
+    });
+    function applyVisibility() {
+      const engine = engineCtrl ? engineCtrl.value : '';
+      dependentWraps.forEach(({ wrap, showIf }) => { wrap.style.display = engine === showIf ? '' : 'none'; });
+    }
+    if (engineCtrl) engineCtrl.addEventListener('change', applyVisibility);
+    applyVisibility();
+  });
+
+  section({ title: 'Speaking', defaultOpen: false }, async (body) => {
+    const duckWrap = document.createElement('label');
+    duckWrap.style.cssText = 'display:flex; align-items:center; gap:8px; margin-bottom:10px; cursor:pointer;';
+    const duckToggle = document.createElement('input');
+    duckToggle.type = 'checkbox';
+    duckToggle.checked = conf.audio_duck_enabled === true;
+    const duckText = document.createElement('span');
+    duckText.className = 'settings-field-label';
+    duckText.textContent = 'Duck other audio while speaking';
+    const duckHint = document.createElement('span');
+    duckHint.className = 'settings-save-hint';
+    duckWrap.append(duckToggle, duckText, duckHint);
+    body.appendChild(duckWrap);
+    duckToggle.addEventListener('change', () => _saveSetting('audio_duck_enabled', duckToggle.checked, duckHint));
+
+    _appendField(body, conf, { key: 'audio_duck_percent', label: 'Duck to % of current volume', type: 'number' });
+
+    const popupWrap = document.createElement('label');
+    popupWrap.style.cssText = 'display:flex; align-items:center; gap:8px; margin-bottom:10px; cursor:pointer;';
+    const popupToggle = document.createElement('input');
+    popupToggle.type = 'checkbox';
+    popupToggle.checked = conf.speaking_popup_enabled === true;
+    const popupText = document.createElement('span');
+    popupText.className = 'settings-field-label';
+    popupText.textContent = 'Show speaking popup (when main window is closed)';
+    const popupHint = document.createElement('span');
+    popupHint.className = 'settings-save-hint';
+    popupWrap.append(popupToggle, popupText, popupHint);
+    body.appendChild(popupWrap);
+    popupToggle.addEventListener('change', () => _saveSetting('speaking_popup_enabled', popupToggle.checked, popupHint));
+
+    _appendField(body, conf, {
+      key: 'speaking_popup_corner', label: 'Popup position', type: 'select',
+      opts: ['top-left', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-right'],
+    });
+  });
+
+  section({ title: 'Display', defaultOpen: false }, async (body) => {
+    const note = document.createElement('div');
+    note.className = 'settings-save-hint';
+    note.style.cssText = 'margin-bottom:10px;';
+    note.textContent = 'Render mode takes effect on next reload -- tray icon → Reload UI.';
+    body.appendChild(note);
+
+    let modeCtrl = null;
+    const dependentWraps = [];
+    [
+      { key: 'ui_render_mode', label: 'Render mode', type: 'select', opts: ['orb', 'face'] },
+      { key: 'ui_face_mode', label: 'Face style', type: 'select', opts: ['points', 'overlay'], showIf: 'face' },
+      { key: 'ui_face_point_count', label: 'Face point count', type: 'number', showIf: 'face' },
+      { key: 'ui_face_png_path', label: 'Face PNG filename (blank = vesper.png)', type: 'text', showIf: 'face' },
+    ].forEach(f => {
+      const { ctrl, wrap } = _appendField(body, conf, f);
+      if (f.key === 'ui_render_mode') modeCtrl = ctrl;
+      if (f.showIf) dependentWraps.push({ wrap, showIf: f.showIf });
+    });
+    function applyVisibility() {
+      const mode = modeCtrl ? modeCtrl.value : '';
+      dependentWraps.forEach(({ wrap, showIf }) => { wrap.style.display = mode === showIf ? '' : 'none'; });
+    }
+    if (modeCtrl) modeCtrl.addEventListener('change', applyVisibility);
+    applyVisibility();
+  });
+
+  section({ title: 'LLM backend', defaultOpen: false }, async (body) => {
+    _appendField(body, conf, { key: 'llm_backend', label: 'LLM backend', type: 'select', opts: ['auto', 'ollama', 'lmstudio', 'anthropic', 'claude_cli'] });
+    const status = document.createElement('div');
+    status.id = 'settings-llm-status';
+    status.className = 'panel-output';
+    status.style.cssText = 'font-size:12px; min-height:16px; margin-bottom:8px;';
+    const detectBtn = document.createElement('button');
+    detectBtn.className = 'pill-btn';
+    detectBtn.textContent = 're-detect';
+    body.append(status, detectBtn);
+    detectBtn.addEventListener('click', async () => {
+      detectBtn.disabled = true;
+      status.textContent = 'detecting…';
+      try {
+        const r = await vfetch('/cmd/llm/detect');
+        const d = await r.json();
+        status.textContent = `detected: ${d.detected}`;
+        setTimeout(() => _loadLlmStatus(status), 600);
+      } catch (_) {
+        status.textContent = 'detect failed';
+      }
+      detectBtn.disabled = false;
+    });
+    await _loadLlmStatus(status);
+  });
+
+  section({ title: 'Automations', defaultOpen: false }, async (body) => {
+    _appendField(body, conf, { key: 'quiet_hours_start', label: 'Quiet hours start', type: 'text' });
+    _appendField(body, conf, { key: 'quiet_hours_end', label: 'Quiet hours end', type: 'text' });
+    await _renderJobAlerts(conf, body);
+  });
+
+  section({ title: 'Activity awareness', defaultOpen: false }, async (body) => {
+    await _renderActivityAwareness(conf, body);
+  });
+
+  section({ title: 'Apps', defaultOpen: false }, async (body) => {
+    await _renderPcControl(conf, body);
+  });
+
+  section({ title: 'Safety', defaultOpen: false }, async (body) => {
+    const label = document.createElement('div');
+    label.className = 'settings-field-label';
+    label.textContent = 'Confirm before';
+    const list = document.createElement('div');
+    list.className = 'panel-output';
+    list.style.cssText = 'font-size:12px; margin-bottom:14px;';
+    list.textContent = (conf.requires_confirmation || []).join(', ') || '(none configured)';
+    body.append(label, list);
+    await _renderKeybinds(conf, body);
+  });
+}
+
+// Normalise a free-typed exe name: lowercase, and append ".exe" if the user
+// left it off (they match running-process names, which carry ".exe" on Windows).
+function _normExe(name) {
+  let n = String(name || '').trim().toLowerCase();
+  if (n && !n.includes('.')) n += '.exe';
+  return n;
+}
+
+// ── Workspace panel (drafts/active/ + scratch/) ─────────────────────────────
+// Read-only viewer. Writes happen via the write_draft/write_scratch tools
+// (voice/tools/workspace.py) — confirmation-free by design, so there's no
+// write UI here, just a list + click-to-view. Both folders can nest freely
+// (write_draft("sub/x.md", ...) / scratch/notes/x.md both work server-side
+// with no restriction on "/" in the name), so both lists share one drillable,
+// typed (is_dir) list + click-to-view implementation.
+const _WORKSPACE_KINDS = {
+  drafts:  { listEl: 'workspace-drafts-list',  listUrl: '/cmd/drafts',  contentUrl: '/cmd/drafts/content',  contentParam: 'name', emptyMsg: 'Nothing drafted. Yet.',       errMsg: 'Drafts won\'t load.' },
+  scratch: { listEl: 'workspace-scratch-list', listUrl: '/cmd/scratch', contentUrl: '/cmd/scratch/content', contentParam: 'path', emptyMsg: 'Empty. My own mess, for once.', errMsg: 'Scratch won\'t load.' },
+};
+const _workspaceDirs = { drafts: '', scratch: '' };
+
+function _workspaceSelectRow(listEl, row) {
+  listEl.querySelectorAll('.app-row').forEach(r => r.style.borderColor = '');
+  if (row) row.style.borderColor = 'var(--accent)';
+}
+
+async function loadWorkspace() {
+  const content = document.getElementById('workspace-content');
+  if (content) content.innerHTML = paneEmpty('Nothing open. Pick one from the left.');
+  await loadWorkspaceDir('drafts', '');
+  await loadWorkspaceDir('scratch', '');
+}
+
+async function loadScratchDir(dir) {
+  await loadWorkspaceDir('scratch', dir);
+}
+
+async function loadWorkspaceDir(kind, dir) {
+  const cfg = _WORKSPACE_KINDS[kind];
+  const listEl = document.getElementById(cfg.listEl);
+  const content = document.getElementById('workspace-content');
+  if (!listEl) return;
+  _workspaceDirs[kind] = dir;
+  listEl.innerHTML = '<div class="notices-empty">loading…</div>';
+  try {
+    const r = await vfetch(cfg.listUrl + '?dir=' + encodeURIComponent(dir));
+    const d = await r.json();
+    if (errText(d)) { listEl.innerHTML = paneErr(errText(d), cfg.errMsg); return; }
+    const entries = d.entries || [];
+    listEl.innerHTML = '';
+    if (dir) {
+      const up = document.createElement('div');
+      up.className = 'app-row';
+      up.style.cursor = 'pointer';
+      const parent = dir.split('/').slice(0, -1).join('/');
+      up.innerHTML = `<span class="app-row-name">.. (up)</span>`;
+      up.addEventListener('click', () => loadWorkspaceDir(kind, parent));
+      listEl.appendChild(up);
+    }
+    if (!entries.length && !dir) {
+      listEl.innerHTML = '<div class="notices-empty">' + cfg.emptyMsg + '</div>';
+      return;
+    }
+    entries.forEach(entry => {
+      const row = document.createElement('div');
+      row.className = 'app-row';
+      row.style.cursor = 'pointer';
+      const label = entry.is_dir ? entry.name + '/' : entry.name;
+      row.innerHTML = `<span class="app-row-name" title="${escHtml(label)}">${escHtml(label)}</span>`;
+      row.addEventListener('click', async () => {
+        if (entry.is_dir) {
+          loadWorkspaceDir(kind, dir ? dir + '/' + entry.name : entry.name);
+          return;
+        }
+        _workspaceSelectRow(listEl, row);
+        content.textContent = '…';
+        const relPath = dir ? dir + '/' + entry.name : entry.name;
+        try {
+          const cr = await vfetch(cfg.contentUrl + '?' + cfg.contentParam + '=' + encodeURIComponent(relPath));
+          const cd = await cr.json();
+          const body = cd.content ?? '';
+          if (body) content.textContent = body;
+          else content.innerHTML = paneEmpty('That one\'s empty. Bold choice.');
+        } catch (e) { content.innerHTML = paneErr(e.message); }
+      });
+      listEl.appendChild(row);
+    });
+  } catch (e) { listEl.innerHTML = paneErr(e.message, cfg.errMsg); }
+}
+</script>
+</body>
+</html>

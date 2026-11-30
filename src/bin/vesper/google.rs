@@ -298,24 +298,6 @@ pub fn delete_event(title: &str, date: &str) -> String {
     }
 }
 
-// Events with start times in [from, to) — YYYY-MM-DD, UTC midnights — for the calendar grid.
-pub fn events_between(from: &str, to: &str) -> Result<Vec<Event>, String> {
-    let query = [
-        ("timeMin", format!("{from}T00:00:00Z")),
-        ("timeMax", format!("{to}T00:00:00Z")),
-        ("maxResults", "250".into()),
-        ("singleEvents", "true".into()),
-        ("orderBy", "startTime".into()),
-    ];
-    Ok(items(&get(CALENDAR, &query)?)
-        .iter()
-        .map(|e| Event {
-            summary: e["summary"].as_str().unwrap_or("").to_string(),
-            start: event_start(e),
-        })
-        .collect())
-}
-
 // ---- sign-in ---------------------------------------------------------------
 
 // Python Vesper's google_auth.SCOPES.

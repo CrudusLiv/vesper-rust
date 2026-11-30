@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod brain;
+mod capsule;
+mod chatterbox;
 mod clock;
 mod config;
 mod context;
@@ -19,10 +21,10 @@ mod pc;
 mod screen;
 mod search;
 mod sense;
+mod server;
 mod speak;
 mod tools;
 mod tray;
-mod ui;
 mod vault;
 mod voice;
 
@@ -69,9 +71,9 @@ from the fresh result.";
 const MIN_SPOKEN_CHARS: usize = 24;
 const PYTHON_VESPER: &str = r"D:\GitHub\Vesper";
 // Python Vesper's confirm_timeout_seconds default.
-const POPUP_SIZE: f32 = 190.0;
+// Python's orb window size.
+const WINDOW_SIZE: egui::Vec2 = vec2(900.0, 700.0);
 const MAX_BRAIN_RESTARTS: u32 = 5;
-static POPUP_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(30);
 
 enum Who {
@@ -84,9 +86,15 @@ struct App {
     mcp: String,
     brain_restarts: u32,
     screen_events: Receiver<screen::ScreenOut>,
-    // Some(since) while the mini orb popup is up (Vesper speaking while hidden in the tray).
-    popup: Option<Instant>,
-    panels: ui::Panels,
+    capsule: Option<capsule::Capsule>,
+    server: Option<server::Server>,
+    // orb.html in WebView2, filling the window; None falls back to the plain egui chat.
+    webview: Option<wry::WebView>,
+    webview_size: egui::Vec2,
+    commands: Receiver<server::Cmd>,
+    shown_state: &'static str,
+    shown_busy: bool,
+    next_approval: u64,
     brain: Option<(Brain, Receiver<BrainEvent>)>,
     log: Vec<(Who, String)>,
     input: String,
@@ -107,6 +115,7 @@ struct App {
 }
 
 struct Approval {
+    id: String,
     tool: String,
     args: String,
     reply: TcpStream,
@@ -137,7 +146,12 @@ fn listen_for_approvals(on_request: impl Fn(Approval) + Send + 'static) -> std::
                 .unwrap_or("unknown tool")
                 .to_string();
             let args = request["args"].to_string();
-            on_request(Approval { tool, args, reply });
+            on_request(Approval {
+                id: String::new(),
+                tool,
+                args,
+                reply,
+            });
         }
     });
     Ok(port)
@@ -191,13 +205,7 @@ impl App {
         let model = dir.join("models").join("ggml-base.en.bin");
         let voice = if model.exists() {
             let ctx = cc.egui_ctx.clone();
-            // egui doesn't run ui() while hidden, so speech arriving from the tray reveals the window.
-            Some(voice::spawn(model, move || {
-                if let Some(w) = window {
-                    w.reveal();
-                }
-                ctx.request_repaint();
-            }))
+            Some(voice::spawn(model, move || ctx.request_repaint()))
         } else {
             log.push((
                 Who::System,
@@ -246,20 +254,46 @@ impl App {
         });
         heartbeat::spawn(
             move |out| {
-                // Spoken lines surface the window (without focus), as Python's speaking popup did.
-                if let (heartbeat::Out::Speak(_), Some(w)) = (&out, window)
-                    && !w.is_visible()
-                {
-                    POPUP_PENDING.store(true, std::sync::atomic::Ordering::Relaxed);
-                    w.reveal();
-                }
                 let _ = heartbeat_tx.send(out);
                 ctx.request_repaint();
             },
             Arc::clone(&conversation),
         );
 
+        let (commands_tx, commands) = mpsc::channel();
+        let ctx = cc.egui_ctx.clone();
+        let commands_tx = Mutex::new(commands_tx);
+        let server = server::Server::start(Arc::clone(&conversation), move |command| {
+            if let Ok(tx) = commands_tx.lock() {
+                let _ = tx.send(command);
+            }
+            ctx.request_repaint();
+        })
+        .map_err(|e| log.push((Who::System, format!("orb page unavailable: {e}"))))
+        .ok();
+        let webview = server.as_ref().and_then(|s| {
+            open_webview(cc, s.port)
+                .map_err(|e| log.push((Who::System, format!("orb window unavailable: {e}"))))
+                .ok()
+        });
+        let corner = conf["speaking_popup_corner"]
+            .as_str()
+            .unwrap_or("middle-right");
+        let capsule = server.as_ref().filter(|_| webview.is_some()).and_then(|s| {
+            capsule::Capsule::open(s.port, corner)
+                .map_err(|e| log.push((Who::System, format!("speaking popup unavailable: {e}"))))
+                .ok()
+        });
+
         App {
+            capsule,
+            server,
+            webview,
+            webview_size: egui::Vec2::ZERO,
+            commands,
+            shown_state: "idle",
+            shown_busy: false,
+            next_approval: 0,
             brain,
             log,
             input: String::new(),
@@ -267,11 +301,9 @@ impl App {
             sense: Some(sense),
             speaker,
             heartbeat,
-            panels: ui::Panels::new(),
             mcp,
             brain_restarts: 0,
             screen_events,
-            popup: None,
             conversation,
             approvals,
             unclear_answers: 0,
@@ -292,15 +324,16 @@ impl App {
             return;
         }
         self.input.clear();
-        self.log.push((Who::You, text.clone()));
+        self.show(Who::You, text.clone());
         if let Some(pause) = killswitch_phrase(&text) {
             config::set_paused(pause);
+            self.post(json!({"type": "killswitch", "paused": pause}));
             let reply = if pause {
                 "Standing down. Say nothing more — use the tray to bring me back."
             } else {
                 "Back online."
             };
-            self.log.push((Who::Vesper, reply.into()));
+            self.show(Who::Vesper, reply.into());
             if !pause {
                 self.say(Say::Text(reply.into()));
             }
@@ -308,6 +341,62 @@ impl App {
         }
         self.remember_turn("user", &text);
         self.ask(&text);
+    }
+
+    fn post(&self, event: Value) {
+        if let Some(server) = &self.server {
+            server.post(event);
+        }
+    }
+
+    // A finished chat line: kept for the egui fallback and sent to the orb page.
+    fn show(&mut self, who: Who, text: String) {
+        let role = match who {
+            Who::You => "user",
+            Who::Vesper => "assistant",
+            Who::System => "system",
+        };
+        self.post(json!({"type": "message", "role": role, "content": text}));
+        self.log.push((who, text));
+    }
+
+    // The streamed reply is complete: the page gets it whole, as Python's brain sent it.
+    fn close_reply(&mut self) {
+        self.flush_speech();
+        if self.reply_open
+            && let Some((Who::Vesper, reply)) = self.log.last()
+        {
+            self.post(json!({"type": "message", "role": "assistant", "content": reply}));
+        }
+        self.reply_open = false;
+    }
+
+    fn approve(&mut self, approval: Approval, outcome: &str, how: &str) {
+        self.post(json!({"type": "confirm_resolved", "id": approval.id}));
+        self.show(Who::System, format!("{outcome}{how}: {}", approval.tool));
+        approval.answer(outcome);
+    }
+
+    // listening > speaking > thinking > idle, sent only when it changes.
+    fn sync_page(&mut self) {
+        let state = if self.listening {
+            "listening"
+        } else if speak::SPEAKING.load(std::sync::atomic::Ordering::Relaxed) {
+            "speaking"
+        } else if self.thinking {
+            "thinking"
+        } else {
+            "idle"
+        };
+        if state != self.shown_state {
+            self.shown_state = state;
+            self.post(json!({"type": "state", "value": state}));
+        }
+        let busy = heartbeat::BUSY.load(std::sync::atomic::Ordering::Relaxed);
+        if busy != self.shown_busy {
+            self.shown_busy = busy;
+            self.post(json!({"type": "busy_state", "busy": busy, "proc": null}));
+        }
     }
 
     fn remember_turn(&self, role: &'static str, text: &str) {
@@ -340,36 +429,9 @@ impl App {
         };
         self.unclear_answers = 0;
         if let Some((approval, _)) = self.pending.pop_front() {
-            self.log
-                .push((Who::System, format!("{outcome} by voice: {tool}")));
-            approval.answer(outcome);
+            self.approve(approval, outcome, " by voice");
         }
         true
-    }
-
-    // Python Vesper's mini popup: a small always-on-top orb docked middle-right while it speaks.
-    fn enter_popup(&mut self, ctx: &egui::Context) {
-        let screen = ctx
-            .input(|i| i.viewport().monitor_size)
-            .unwrap_or(vec2(1920.0, 1080.0));
-        ctx.send_viewport_cmd(ViewportCommand::Decorations(false));
-        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(POPUP_SIZE, POPUP_SIZE)));
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(
-            screen.x - POPUP_SIZE - 24.0,
-            (screen.y - POPUP_SIZE) / 2.0,
-        )));
-        self.popup = Some(Instant::now());
-    }
-
-    fn leave_popup(&mut self, ctx: &egui::Context) {
-        ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
-        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(420.0, 640.0)));
-        self.popup = None;
-        if let Some(w) = self.window {
-            w.hide();
-        }
     }
 
     fn flush_speech(&mut self) {
@@ -386,14 +448,15 @@ impl App {
     }
 
     fn ask(&mut self, text: &str) {
-        match &mut self.brain {
-            Some((brain, _)) => match brain.send(text) {
-                Ok(()) => self.thinking = true,
-                Err(e) => self
-                    .log
-                    .push((Who::System, format!("brain unavailable: {e}"))),
-            },
-            None => self.log.push((Who::System, "brain not running".into())),
+        let sent = match &mut self.brain {
+            Some((brain, _)) => brain
+                .send(text)
+                .map_err(|e| format!("brain unavailable: {e}")),
+            None => Err("brain not running".into()),
+        };
+        match sent {
+            Ok(()) => self.thinking = true,
+            Err(e) => self.show(Who::System, e),
         }
     }
 
@@ -431,11 +494,12 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    // Everything but drawing: eframe keeps calling this while the window is hidden in the tray.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let Some(window) = self.window
-            && ui.input(|i| i.viewport().close_requested())
+            && ctx.input(|i| i.viewport().close_requested())
         {
-            ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             window.hide();
         }
 
@@ -444,8 +508,7 @@ impl eframe::App for App {
                 Some(Ok(Err(e))) => e,
                 _ => "sense thread stopped".into(),
             };
-            self.log
-                .push((Who::System, format!("activity logging stopped: {reason}")));
+            self.show(Who::System, format!("activity logging stopped: {reason}"));
         }
 
         let replies: Vec<BrainEvent> = self
@@ -455,10 +518,7 @@ impl eframe::App for App {
             .collect();
         for event in replies {
             match event {
-                BrainEvent::NewMessage => {
-                    self.flush_speech();
-                    self.reply_open = false;
-                }
+                BrainEvent::NewMessage => self.close_reply(),
                 BrainEvent::Delta(text) => {
                     match self.log.last_mut() {
                         Some((Who::Vesper, open)) if self.reply_open => open.push_str(&text),
@@ -477,22 +537,27 @@ impl eframe::App for App {
                     if let Some((Who::Vesper, reply)) = self.log.last() {
                         self.remember_turn("assistant", &reply.clone());
                     }
-                    self.flush_speech();
-                    self.reply_open = false;
+                    self.close_reply();
                     self.thinking = false;
                     record_usage(&usage);
+                    let today = &server::usage()["today"];
+                    self.post(json!({
+                        "type": "usage",
+                        "today_cost": today["cost_usd"],
+                        "today_in": today["input_tokens"],
+                        "today_out": today["output_tokens"],
+                    }));
                 }
                 BrainEvent::Error(e) => {
-                    self.flush_speech();
-                    self.reply_open = false;
+                    self.close_reply();
                     self.thinking = false;
                     // Python's supervisor: a dead brain process is restarted, not left for dead.
                     if e == brain::EXITED && self.brain_restarts < MAX_BRAIN_RESTARTS {
                         self.brain_restarts += 1;
-                        self.brain = start_brain(&self.mcp, ui.ctx()).ok();
-                        self.log.push((Who::System, "brain restarted".into()));
+                        self.brain = start_brain(&self.mcp, ctx).ok();
+                        self.show(Who::System, "brain restarted".into());
                     } else {
-                        self.log.push((Who::System, e));
+                        self.show(Who::System, e);
                     }
                 }
             }
@@ -501,15 +566,15 @@ impl eframe::App for App {
         let screen_events: Vec<screen::ScreenOut> = self.screen_events.try_iter().collect();
         for event in screen_events {
             match event {
-                screen::ScreenOut::Captured(n) => self.log.push((
+                screen::ScreenOut::Captured(n) => self.show(
                     Who::System,
                     format!("screen captured ({n}) — press the ask key"),
-                )),
-                screen::ScreenOut::Answer(text) => self.log.push((Who::Vesper, text)),
+                ),
+                screen::ScreenOut::Answer(text) => self.show(Who::Vesper, text),
                 screen::ScreenOut::Dismissed => {
-                    self.log.push((Who::System, "screen read cleared".into()))
+                    self.show(Who::System, "screen read cleared".into())
                 }
-                screen::ScreenOut::Error(e) => self.log.push((Who::System, e)),
+                screen::ScreenOut::Error(e) => self.show(Who::System, e),
             }
         }
         let proactive: Vec<heartbeat::Out> = self.heartbeat.try_iter().collect();
@@ -517,9 +582,13 @@ impl eframe::App for App {
             match out {
                 heartbeat::Out::Speak(text) => {
                     self.say(Say::Text(text.clone()));
-                    self.log.push((Who::Vesper, text));
+                    self.show(Who::Vesper, text);
                 }
-                heartbeat::Out::Notice(text) => self.log.push((Who::System, text)),
+                heartbeat::Out::Notice(text) => {
+                    self.show(Who::System, text);
+                    // The heartbeat may also have written voice_notices.jsonl; the page re-reads it.
+                    self.post(json!({"type": "notice"}));
+                }
             }
         }
 
@@ -548,39 +617,50 @@ impl eframe::App for App {
                 VoiceEvent::Error(e) => {
                     self.listening = false;
                     self.thinking = false;
-                    self.log.push((Who::System, e));
+                    self.show(Who::System, e);
                 }
             }
         }
 
-        egui::Panel::bottom("input").show(ui, |ui| {
-            let paused = config::paused();
-            let label = if paused {
-                "▶ Resume Vesper"
-            } else {
-                "⏸ Pause"
-            };
-            if ui.small_button(label).clicked() {
-                config::set_paused(!paused);
+        let commands: Vec<server::Cmd> = self.commands.try_iter().collect();
+        for command in commands {
+            match command {
+                server::Cmd::Input(text) if self.thinking => self.show(
+                    Who::System,
+                    format!("Still on the last one — send \"{text}\" again in a moment."),
+                ),
+                server::Cmd::Input(text) => {
+                    self.input = text;
+                    self.send();
+                }
+                server::Cmd::Confirm(id, approve) => {
+                    if let Some(i) = self.pending.iter().position(|(a, _)| a.id == id)
+                        && let Some((approval, _)) = self.pending.remove(i)
+                    {
+                        self.unclear_answers = 0;
+                        let outcome = if approve { "approved" } else { "cancelled" };
+                        self.approve(approval, outcome, "");
+                    }
+                }
             }
-            let field = ui.add(
-                TextEdit::singleline(&mut self.input)
-                    .hint_text("Talk to Vesper…")
-                    .desired_width(f32::INFINITY),
-            );
-            if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                self.send();
-                field.request_focus();
-            }
-        });
+        }
 
         let arrived: Vec<Approval> = self.approvals.try_iter().collect();
-        for approval in arrived {
+        for mut approval in arrived {
             // Paused Vesper auto-denies everything gated, like Python's kill switch.
             if config::paused() {
                 approval.answer("paused");
                 continue;
             }
+            self.next_approval += 1;
+            approval.id = self.next_approval.to_string();
+            self.post(json!({
+                "type": "confirm",
+                "id": approval.id,
+                "tool": approval.tool,
+                "args_summary": approval.args,
+                "timeout_s": APPROVAL_TIMEOUT.as_secs(),
+            }));
             self.say(Say::Text(format!(
                 "Should I run {}? Say yes or no.",
                 approval.tool
@@ -593,12 +673,38 @@ impl eframe::App for App {
             .is_some_and(|(_, since)| since.elapsed() >= APPROVAL_TIMEOUT)
             && let Some((approval, _)) = self.pending.pop_front()
         {
-            self.log.push((
-                Who::System,
-                format!("denied {}: no answer in 30 s", approval.tool),
-            ));
-            approval.answer("timeout");
+            self.approve(approval, "timeout", " (no answer in 30 s)");
         }
+
+        self.sync_page();
+
+        // Python's speaking popup: only while the main window is tucked away in the tray.
+        if let Some(capsule) = &mut self.capsule {
+            let hidden = self.window.is_some_and(|w| !w.is_visible());
+            let active = hidden
+                && self.shown_state != "idle"
+                && config::load()["speaking_popup_enabled"]
+                    .as_bool()
+                    .unwrap_or(true);
+            capsule.sync(active.then_some(self.shown_state));
+        }
+        // Keeps state, approvals and timeouts moving; while hidden eframe caps this at 10 Hz anyway.
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if let Some(webview) = &self.webview {
+            let size = ui.ctx().content_rect().size();
+            if size != self.webview_size {
+                self.webview_size = size;
+                let _ = webview.set_bounds(wry::Rect {
+                    position: wry::dpi::LogicalPosition::new(0.0, 0.0).into(),
+                    size: wry::dpi::LogicalSize::new(size.x, size.y).into(),
+                });
+            }
+            return;
+        }
+
         let mut decision = None;
         if let Some((approval, since)) = self.pending.front() {
             let left = APPROVAL_TIMEOUT.saturating_sub(since.elapsed()).as_secs();
@@ -623,32 +729,31 @@ impl eframe::App for App {
         if let Some(outcome) = decision
             && let Some((approval, _)) = self.pending.pop_front()
         {
-            self.log
-                .push((Who::System, format!("{outcome}: {}", approval.tool)));
-            approval.answer(outcome);
+            self.approve(approval, outcome, "");
         }
 
-        if POPUP_PENDING.swap(false, std::sync::atomic::Ordering::Relaxed) {
-            self.enter_popup(ui.ctx());
-        }
-        if let Some(since) = self.popup {
-            // Done talking (with a grace period for the first sentence to synthesize): back to the tray.
-            if !speak::SPEAKING.load(std::sync::atomic::Ordering::Relaxed)
-                && since.elapsed() > Duration::from_secs(4)
-            {
-                self.leave_popup(ui.ctx());
+        egui::Panel::bottom("input").show(ui, |ui| {
+            let paused = config::paused();
+            let label = if paused {
+                "▶ Resume Vesper"
             } else {
-                egui::CentralPanel::default().show(ui, |ui| self.orb(ui));
-                return;
+                "⏸ Pause"
+            };
+            if ui.small_button(label).clicked() {
+                config::set_paused(!paused);
             }
-        }
-        egui::Panel::top("tabs").show(ui, |ui| self.panels.tab_bar(ui));
-        if self.panels.tab != ui::Tab::Chat {
-            egui::CentralPanel::default().show(ui, |ui| self.panels.show(ui));
-            return;
-        }
+            let field = ui.add(
+                TextEdit::singleline(&mut self.input)
+                    .hint_text("Talk to Vesper…")
+                    .desired_width(f32::INFINITY),
+            );
+            if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                self.send();
+                field.request_focus();
+            }
+        });
+
         egui::CentralPanel::default().show(ui, |ui| {
-            self.panels.weather_line(ui);
             self.orb(ui);
             ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
                 for (who, text) in &self.log {
@@ -664,6 +769,25 @@ impl eframe::App for App {
             });
         });
     }
+}
+
+// orb.html in WebView2 as a child of the egui window, so the App loop keeps driving everything.
+fn open_webview(cc: &eframe::CreationContext<'_>, port: u16) -> wry::Result<wry::WebView> {
+    let size = cc.egui_ctx.content_rect().size();
+    wry::WebViewBuilder::new()
+        .with_url(format!("http://127.0.0.1:{port}/"))
+        .with_bounds(wry::Rect {
+            position: wry::dpi::LogicalPosition::new(0.0, 0.0).into(),
+            size: wry::dpi::LogicalSize::new(size.x, size.y).into(),
+        })
+        // Job links and the like open in the real browser, not a bare WebView2 window.
+        .with_new_window_req_handler(|url, _| {
+            if url.starts_with("https://") {
+                let _ = std::process::Command::new("explorer").arg(&url).spawn();
+            }
+            wry::NewWindowResponse::Deny
+        })
+        .build_as_child(cc)
 }
 
 fn data_dir() -> PathBuf {
@@ -809,7 +933,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Vesper")
-            .with_inner_size([420.0, 640.0]),
+            .with_inner_size(WINDOW_SIZE),
         ..Default::default()
     };
     eframe::run_native("Vesper", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
