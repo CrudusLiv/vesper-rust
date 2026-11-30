@@ -178,13 +178,16 @@ fn insert(db: &Connection, e: &Event) -> rusqlite::Result<()> {
 }
 
 // Runs on its own thread; String because Box<dyn Error> can't cross threads.
-pub fn run() -> Result<(), String> {
+pub fn run(on_idle_end: impl Fn(u32)) -> Result<(), String> {
     let db = open_db().map_err(|e| e.to_string())?;
     let mut tracker = Tracker::default();
     loop {
         let (now, last_input) = ticks();
         for event in tracker.step(foreground(), now, last_input) {
             insert(&db, &event).map_err(|e| e.to_string())?;
+            if let Event::IdleEnd { idle_ms } = event {
+                on_idle_end(idle_ms);
+            }
         }
         std::thread::sleep(Duration::from_secs(1));
     }

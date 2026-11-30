@@ -44,6 +44,7 @@ pub struct Brain {
 impl Brain {
     pub fn spawn(
         system: &str,
+        mcp_config: &str,
         cwd: &Path,
         wake: impl Fn() + Send + 'static,
     ) -> io::Result<(Brain, Receiver<BrainEvent>)> {
@@ -58,7 +59,11 @@ impl Brain {
             // Keeps the user's Claude Code hooks, plugins and MCP servers out of Vesper's brain;
             // --bare would too, but it drops the Max-plan login.
             .args(["--setting-sources", "project", "--strict-mcp-config"])
-            .args(["--tools", "WebSearch", "--allowedTools", "WebSearch"])
+            .args(["--mcp-config", mcp_config])
+            .args(["--tools", "WebSearch"])
+            // Gated vesper tools (sends, deletes, launches) still ask through Python's own
+            // confirm dialog and deny on timeout; pre-approving here only skips the CLI's prompt.
+            .args(["--allowedTools", "WebSearch", "mcp__vesper__*"])
             .args(["--system-prompt", system])
             .current_dir(cwd)
             .stdin(Stdio::piped())

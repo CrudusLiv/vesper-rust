@@ -7,7 +7,9 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOW, SetForegroundWindow, ShowWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SetForegroundWindow, ShowWindow,
+};
 
 // The raw HWND as isize: HWND wraps a pointer, so it isn't Send, but tray callbacks run off the UI thread.
 #[derive(Clone, Copy)]
@@ -28,6 +30,13 @@ impl Window {
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
+        }
+    }
+
+    // Shown without activation, so push-to-talk never steals focus from the app being used.
+    pub fn reveal(self) {
+        unsafe {
+            let _ = ShowWindow(HWND(self.0 as *mut c_void), SW_SHOWNOACTIVATE);
         }
     }
 
