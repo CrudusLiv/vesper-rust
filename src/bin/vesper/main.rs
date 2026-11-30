@@ -1,12 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod brain;
+mod config;
 mod context;
+mod embed;
+mod files;
+mod finance;
 mod mcp;
+mod pc;
+mod search;
 mod sense;
 mod speak;
 mod tools;
 mod tray;
+mod vault;
 mod voice;
 
 use std::collections::VecDeque;
@@ -573,7 +580,7 @@ fn append_line(path: &Path, entry: &Value) {
 
 fn main() -> eframe::Result {
     if std::env::args().any(|a| a == "--mcp") {
-        mcp::serve(vault_dir(&data_dir()));
+        mcp::serve();
         return Ok(());
     }
 

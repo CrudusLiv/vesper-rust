@@ -95,7 +95,7 @@ fn is_day_file(name: &str) -> bool {
     name.len() == 13 && name.ends_with(".md") && is_date(&name[..10])
 }
 
-fn is_date(s: &str) -> bool {
+pub fn is_date(s: &str) -> bool {
     s.len() == 10
         && s.char_indices().all(|(i, c)| {
             if i == 4 || i == 7 {

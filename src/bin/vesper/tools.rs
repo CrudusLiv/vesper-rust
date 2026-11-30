@@ -1,100 +1,273 @@
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
-use windows::Win32::Foundation::{HWND, LPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowTextW, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
-};
-use windows::core::BOOL;
+use serde_json::{Map, Value, json};
 
-// Python Vesper's default requires_confirmation list, minus tools not ported yet.
-const GATED: &[&str] = &["remember_fact", "forget_fact"];
-// Ported tools; their Python twins are hidden from the brain (see brain.rs).
-pub const PORTED: &[&str] = &[
-    "list_windows",
-    "focus_window",
-    "remember_fact",
-    "forget_fact",
-];
-const NO_VAULT: &str = "No vault configured — set vault_path in settings to enable memory.";
+use crate::finance::{self, Stamp};
+use crate::{files, pc, search, vault};
+
+const NO_VAULT_MEMORY: &str = "No vault configured — set vault_path in settings to enable memory.";
+const NO_VAULT_NOTES: &str = "No vault configured — set vault_path in settings to enable notes.";
 
 pub type Approve<'a> = &'a dyn Fn(&str, &Value) -> Result<(), String>;
 
-pub fn list() -> Value {
-    let tool = |name: &str, description: &str, args: &[&str]| {
-        let properties: serde_json::Map<String, Value> = args
-            .iter()
-            .map(|a| (a.to_string(), json!({"type": "string"})))
-            .collect();
-        json!({
-            "name": name,
-            "description": description,
-            "inputSchema": {"type": "object", "properties": properties, "required": args},
-        })
-    };
-    json!([
-        tool(
-            "list_windows",
-            "List the titles of visible top-level windows on the user's PC.",
-            &[]
-        ),
-        tool(
-            "focus_window",
-            "Bring the first visible window whose title contains `name` to the front.",
-            &["name"]
-        ),
-        tool(
-            "remember_fact",
-            "Save a lasting fact about the user to their vault memory.",
-            &["key", "value"]
-        ),
-        tool(
-            "forget_fact",
-            "Remove a previously remembered fact by its key.",
-            &["key"]
-        ),
-    ])
+pub struct Ctx {
+    pub conf: Value,
+    pub vault: Option<PathBuf>,
+    pub now: Stamp,
 }
 
-pub fn call(
-    name: &str,
-    args: &Value,
-    vault: Option<&Path>,
-    approve: Approve,
-) -> Result<String, String> {
-    let arg = |key: &str| {
-        args[key]
-            .as_str()
-            .ok_or_else(|| format!("missing argument: {key}"))
-    };
+// (argument, JSON type, required)
+type Arg = (&'static str, &'static str, bool);
+
+struct Spec {
+    name: &'static str,
+    description: &'static str,
+    args: &'static [Arg],
+}
+
+// Descriptions follow Python Vesper's agent_tools.py so the brain picks tools the same way.
+const SPECS: &[Spec] = &[
+    Spec {
+        name: "search_vault",
+        description: "Search notes by meaning. Use for any question about saved notes.",
+        args: &[("query", "string", true), ("top_k", "integer", false)],
+    },
+    Spec {
+        name: "read_note",
+        description: "Read a specific vault note by relative path.",
+        args: &[("path", "string", true)],
+    },
+    Spec {
+        name: "append_note",
+        description: "Append text to an existing vault note. Requires user confirmation.",
+        args: &[("path", "string", true), ("text", "string", true)],
+    },
+    Spec {
+        name: "create_note",
+        description: "Create a new vault note. Requires user confirmation.",
+        args: &[("path", "string", true), ("text", "string", true)],
+    },
+    Spec {
+        name: "write_draft",
+        description: "Write (create or overwrite) a draft under drafts/active/ for later review. Does NOT require confirmation — nothing is sent or finalized.",
+        args: &[("name", "string", true), ("text", "string", true)],
+    },
+    Spec {
+        name: "write_scratch",
+        description: "Write (create or overwrite) a file under scratch/ — Vesper's own working space. Does NOT require confirmation.",
+        args: &[("path", "string", true), ("text", "string", true)],
+    },
+    Spec {
+        name: "remember_fact",
+        description: "Remember a fact across sessions. Requires user confirmation: the fact lands in MEMORY.md, which is loaded into every future system prompt.",
+        args: &[("key", "string", true), ("value", "string", true)],
+    },
+    Spec {
+        name: "forget_fact",
+        description: "Remove a remembered fact. Requires user confirmation.",
+        args: &[("key", "string", true)],
+    },
+    Spec {
+        name: "complete_deadline",
+        description: "Mark a deadline as completed — moves its row from Active to Done in DEADLINES.md so alerts stop. `query` is a few words from the deadline title.",
+        args: &[("query", "string", true)],
+    },
+    Spec {
+        name: "log_expense",
+        description: "Log an expense to this month's finance ledger. Does NOT require confirmation. category is one word.",
+        args: &[
+            ("amount", "number", true),
+            ("category", "string", true),
+            ("note", "string", false),
+        ],
+    },
+    Spec {
+        name: "log_income",
+        description: "Log income to this month's finance ledger. Does NOT require confirmation. category is one word.",
+        args: &[
+            ("amount", "number", true),
+            ("category", "string", true),
+            ("note", "string", false),
+        ],
+    },
+    Spec {
+        name: "media_control",
+        description: "Control media playback/volume via simulated keys. action is one of play_pause, next, prev, volume_up, volume_down, mute.",
+        args: &[("action", "string", true)],
+    },
+    Spec {
+        name: "set_volume",
+        description: "Set system output volume to an absolute percentage (0-100).",
+        args: &[("level", "integer", true)],
+    },
+    Spec {
+        name: "launch_app",
+        description: "Launch a configured application by name. Only apps listed in the user's pc_control_apps config may be launched.",
+        args: &[("name", "string", true)],
+    },
+    Spec {
+        name: "list_windows",
+        description: "List titles of currently visible windows on the desktop.",
+        args: &[],
+    },
+    Spec {
+        name: "focus_window",
+        description: "Bring a window to the foreground by matching part of its title.",
+        args: &[("name", "string", true)],
+    },
+    Spec {
+        name: "find_files",
+        description: "Find files by name across the configured search roots. Read-only. name_glob like \"*.pdf\" or \"resume*\".",
+        args: &[("name_glob", "string", true), ("limit", "integer", false)],
+    },
+    Spec {
+        name: "search_files",
+        description: "Search file contents for a string across the configured search roots. Read-only. path_glob restricts by filename.",
+        args: &[
+            ("query", "string", true),
+            ("path_glob", "string", false),
+            ("limit", "integer", false),
+        ],
+    },
+];
+
+// Ported tool names; their Python twins are hidden from the brain (see brain.rs).
+pub fn names() -> impl Iterator<Item = &'static str> {
+    SPECS.iter().map(|s| s.name)
+}
+
+pub fn list() -> Value {
+    SPECS
+        .iter()
+        .map(|spec| {
+            let properties: Map<String, Value> = spec
+                .args
+                .iter()
+                .map(|(arg, kind, _)| (arg.to_string(), json!({ "type": kind })))
+                .collect();
+            let required: Vec<&str> = spec.args.iter().filter(|a| a.2).map(|a| a.0).collect();
+            json!({
+                "name": spec.name,
+                "description": spec.description,
+                "inputSchema": { "type": "object", "properties": properties, "required": required },
+            })
+        })
+        .collect()
+}
+
+fn number(args: &Value, key: &str) -> Option<f64> {
+    args[key]
+        .as_f64()
+        .or_else(|| args[key].as_str()?.trim().parse().ok())
+}
+
+fn text<'a>(args: &'a Value, key: &str) -> &'a str {
+    args[key].as_str().unwrap_or("")
+}
+
+pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<String, String> {
+    let spec = SPECS
+        .iter()
+        .find(|s| s.name == name)
+        .ok_or_else(|| format!("unknown tool: {name}"))?;
     // Arguments are checked before asking, so the user never approves a call that can't run.
-    let checked = match name {
-        "list_windows" => vec![],
-        "focus_window" => vec![arg("name")?],
-        "remember_fact" => vec![arg("key")?, arg("value")?],
-        "forget_fact" => vec![arg("key")?],
-        _ => return Err(format!("unknown tool: {name}")),
-    };
-    if GATED.contains(&name) {
+    for &(arg, kind, required) in spec.args {
+        let present = match kind {
+            "number" | "integer" => number(args, arg).is_some(),
+            _ => args[arg].is_string(),
+        };
+        if required && !present {
+            return Err(format!("missing argument: {arg}"));
+        }
+    }
+    let gated = ctx.conf["requires_confirmation"]
+        .as_array()
+        .is_some_and(|names| names.iter().any(|n| n == name));
+    if gated {
         approve(name, args)?;
     }
-    match (name, checked.as_slice()) {
-        ("list_windows", []) => Ok(visible_windows()
-            .into_iter()
-            .map(|(_, t)| t)
-            .collect::<Vec<_>>()
-            .join("\n")),
-        ("focus_window", [needle]) => focus_window(needle),
-        ("remember_fact", [key, value]) => {
-            vault.map_or(Ok(NO_VAULT.into()), |v| remember(v, key, value))
+
+    let limit = |default: usize| number(args, "limit").map_or(default, |n| n.max(1.0) as usize);
+    let in_vault = |missing: &str, run: &dyn Fn(&Path) -> String| {
+        Ok(ctx.vault.as_deref().map_or(missing.to_string(), run))
+    };
+    match name {
+        "search_vault" => Ok(search::search_vault(
+            text(args, "query"),
+            search::top_k(args),
+        )),
+        "read_note" => in_vault(NO_VAULT_NOTES, &|v| vault::read_note(v, text(args, "path"))),
+        "append_note" => in_vault(NO_VAULT_NOTES, &|v| {
+            vault::append_note(v, text(args, "path"), text(args, "text"))
+        }),
+        "create_note" => in_vault(NO_VAULT_NOTES, &|v| {
+            vault::create_note(v, text(args, "path"), text(args, "text"))
+        }),
+        "write_draft" => in_vault(NO_VAULT_NOTES, &|v| {
+            vault::write_workspace(
+                v,
+                &format!("drafts/active/{}", text(args, "name")),
+                text(args, "text"),
+            )
+        }),
+        "write_scratch" => in_vault(NO_VAULT_NOTES, &|v| {
+            vault::write_workspace(
+                v,
+                &format!("scratch/{}", text(args, "path")),
+                text(args, "text"),
+            )
+        }),
+        "remember_fact" => in_vault(NO_VAULT_MEMORY, &|v| {
+            remember(v, text(args, "key"), text(args, "value"))
+                .unwrap_or_else(|e| format!("Error saving fact: {e}"))
+        }),
+        "forget_fact" => in_vault(NO_VAULT_MEMORY, &|v| {
+            forget(v, text(args, "key")).unwrap_or_else(|e| format!("Error: {e}"))
+        }),
+        "complete_deadline" => in_vault(NO_VAULT_NOTES, &|v| {
+            let n = &ctx.now;
+            let today = format!("{:04}-{:02}-{:02}", n.year, n.month, n.day);
+            vault::complete_deadline(v, text(args, "query"), &today)
+        }),
+        "log_expense" | "log_income" => {
+            let vault = ctx.vault.as_deref().ok_or(NO_VAULT_NOTES)?;
+            let kind = name.trim_start_matches("log_");
+            let amount = number(args, "amount").unwrap_or_default();
+            finance::log(
+                vault,
+                amount,
+                text(args, "category"),
+                text(args, "note"),
+                kind,
+                &ctx.now,
+            )
         }
-        ("forget_fact", [key]) => vault.map_or(Ok(NO_VAULT.into()), |v| forget(v, key)),
-        _ => unreachable!("arguments were matched above"),
+        "media_control" => Ok(pc::media_control(text(args, "action"))),
+        "set_volume" => pc::set_volume(number(args, "level").unwrap_or_default() as i64),
+        "launch_app" => Ok(pc::launch_app(&ctx.conf, text(args, "name"))),
+        "list_windows" => Ok(pc::list_windows()),
+        "focus_window" => pc::focus_window(text(args, "name")),
+        "find_files" => Ok(files::find_files(
+            &ctx.conf,
+            text(args, "name_glob"),
+            limit(files::MAX_RESULTS),
+        )),
+        "search_files" => {
+            let glob = args["path_glob"].as_str().unwrap_or("*");
+            Ok(files::search_files(
+                &ctx.conf,
+                text(args, "query"),
+                glob,
+                limit(files::MAX_RESULTS),
+            ))
+        }
+        _ => unreachable!("every spec has a branch"),
     }
 }
 
+// Same MEMORY.md line shape as Python's memory.py, so both apps share remembered facts.
 fn remember(vault: &Path, key: &str, value: &str) -> Result<String, String> {
     let mut file = OpenOptions::new()
         .append(true)
@@ -122,39 +295,23 @@ fn forget(vault: &Path, key: &str) -> Result<String, String> {
     Ok(format!("Removed: {key}"))
 }
 
-fn visible_windows() -> Vec<(HWND, String)> {
-    unsafe extern "system" fn collect(hwnd: HWND, found: LPARAM) -> BOOL {
-        let found = unsafe { &mut *(found.0 as *mut Vec<(HWND, String)>) };
-        let mut buf = [0u16; 512];
-        let len = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
-        if unsafe { IsWindowVisible(hwnd) }.as_bool() && len > 0 {
-            found.push((hwnd, String::from_utf16_lossy(&buf[..len])));
-        }
-        true.into()
-    }
-    let mut found: Vec<(HWND, String)> = Vec::new();
-    // EnumWindows calls `collect` once per window, handing back the pointer to `found`.
-    let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut found as isize)) };
-    found
-}
-
-fn focus_window(needle: &str) -> Result<String, String> {
-    let needle = needle.to_lowercase();
-    let (hwnd, title) = visible_windows()
-        .into_iter()
-        .find(|(_, t)| t.to_lowercase().contains(&needle))
-        .ok_or_else(|| format!("no visible window matching '{needle}'"))?;
-    unsafe {
-        let _ = ShowWindow(hwnd, SW_RESTORE);
-        let _ = SetForegroundWindow(hwnd);
-    }
-    Ok(format!("focused: {title}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+
+    fn ctx(vault: Option<PathBuf>) -> Ctx {
+        Ctx {
+            conf: json!({"requires_confirmation": ["remember_fact", "forget_fact"]}),
+            vault,
+            now: Stamp {
+                year: 2026,
+                month: 11,
+                day: 30,
+                hour: 9,
+                minute: 0,
+            },
+        }
+    }
 
     #[test]
     fn memory_tools_validate_then_ask_then_edit_memory_md() {
@@ -166,55 +323,84 @@ mod tests {
         let deny = |_: &str, _: &Value| Err("[cancelled by user]".to_string());
         let allow = |_: &str, _: &Value| Ok(());
         let tea = json!({"key": "tea", "value": "green"});
+        let c = ctx(Some(vault.clone()));
 
         assert_eq!(
-            call("remember_fact", &tea, Some(&vault), &deny),
+            call("remember_fact", &tea, &c, &deny),
             Err("[cancelled by user]".into())
         );
         assert_eq!(read(), "# Memory\n- old: x\n");
         assert_eq!(
-            call(
-                "remember_fact",
-                &json!({"key": "tea"}),
-                Some(&vault),
-                &allow
-            ),
+            call("remember_fact", &json!({"key": "tea"}), &c, &allow),
             Err("missing argument: value".into())
         );
 
         assert_eq!(
-            call("remember_fact", &tea, Some(&vault), &allow),
+            call("remember_fact", &tea, &c, &allow),
             Ok("Remembered: tea: green".into())
         );
         assert_eq!(read(), "# Memory\n- old: x\n\n- tea: green");
         assert_eq!(
-            call("forget_fact", &json!({"key": "tea"}), Some(&vault), &allow),
+            call("forget_fact", &json!({"key": "tea"}), &c, &allow),
             Ok("Removed: tea".into())
         );
         assert_eq!(read(), "# Memory\n- old: x\n\n");
         assert_eq!(
-            call("forget_fact", &json!({"key": "nope"}), Some(&vault), &allow),
+            call("forget_fact", &json!({"key": "nope"}), &c, &allow),
             Ok("No fact with key: nope".into())
         );
 
         assert!(
-            call("remember_fact", &tea, None, &allow)
+            call("remember_fact", &tea, &ctx(None), &allow)
                 .unwrap()
                 .starts_with("No vault configured")
         );
-        assert!(call("no_such_tool", &json!({}), None, &allow).is_err());
+        assert!(call("no_such_tool", &json!({}), &c, &allow).is_err());
         std::fs::remove_dir_all(&vault).unwrap();
     }
 
     #[test]
-    fn every_listed_tool_is_callable() {
-        let never = |_: &str, _: &Value| Err("denied".to_string());
-        for tool in list().as_array().unwrap() {
-            let name = tool["name"].as_str().unwrap();
-            assert_ne!(
-                call(name, &json!({}), None, &never),
-                Err(format!("unknown tool: {name}"))
-            );
-        }
+    fn ungated_tools_run_without_asking_and_numbers_accept_strings() {
+        let vault =
+            std::env::temp_dir().join(format!("vesper-test-ungated-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&vault);
+        std::fs::create_dir_all(&vault).unwrap();
+        let never = |_: &str, _: &Value| Err("asked".to_string());
+        let c = ctx(Some(vault.clone()));
+        let logged = call(
+            "log_expense",
+            &json!({"amount": "20", "category": "food"}),
+            &c,
+            &never,
+        )
+        .unwrap();
+        assert!(logged.starts_with("Logged RM20.00 under food."));
+        assert_eq!(
+            call(
+                "write_draft",
+                &json!({"name": "a.md", "text": "hi"}),
+                &c,
+                &never
+            ),
+            Ok("Wrote 2 bytes to drafts/active/a.md.".into())
+        );
+        assert_eq!(
+            call("log_income", &json!({"category": "x"}), &c, &never),
+            Err("missing argument: amount".into())
+        );
+        std::fs::remove_dir_all(&vault).unwrap();
+    }
+
+    #[test]
+    fn every_listed_tool_has_a_schema() {
+        let listed = list();
+        assert_eq!(listed.as_array().unwrap().len(), SPECS.len());
+        assert!(
+            listed
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|t| t["inputSchema"]["type"] == "object")
+        );
     }
 }

@@ -7,7 +7,7 @@ use std::thread;
 
 use serde_json::{Value, json};
 
-use crate::tools::PORTED;
+use crate::tools;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -102,7 +102,7 @@ impl Brain {
             ])
             // A tool ported to Rust hides its Python twin, so the brain can't pick the old one.
             .arg("--disallowedTools")
-            .args(PORTED.iter().map(|t| format!("mcp__py__{t}_tool")))
+            .args(tools::names().map(|t| format!("mcp__py__{t}_tool")))
             .arg("--system-prompt-file")
             .arg(&system_file)
             .current_dir(cwd)

@@ -1,19 +1,34 @@
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::tools;
+use crate::finance::Stamp;
+use crate::{config, tools};
+use windows::Win32::System::SystemInformation::GetLocalTime;
 
 const APPROVE_PORT_ENV: &str = "VESPER_APPROVE_PORT";
 
 // `vesper.exe --mcp`: claude starts this as a child and speaks JSON-RPC over stdin/stdout.
-pub fn serve(vault: Option<PathBuf>) {
+pub fn serve() {
     let approve = |name: &str, args: &Value| ask_app(name, args);
     let call = |name: &str, args: &Value| {
-        let result = tools::call(name, args, vault.as_deref(), &approve);
+        // Re-read per call, so config edits and the clock are always current.
+        let conf = config::load();
+        let t = unsafe { GetLocalTime() };
+        let ctx = tools::Ctx {
+            vault: config::vault_dir(&conf),
+            conf,
+            now: Stamp {
+                year: t.wYear,
+                month: t.wMonth,
+                day: t.wDay,
+                hour: t.wHour,
+                minute: t.wMinute,
+            },
+        };
+        let result = tools::call(name, args, &ctx, &approve);
         crate::audit(name, &result);
         result
     };
