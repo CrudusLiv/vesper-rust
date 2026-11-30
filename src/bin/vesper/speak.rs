@@ -56,6 +56,42 @@ fn open_voice() -> Result<ISpVoice, String> {
     }
 }
 
+// Splits finished sentences off the front of a streaming reply. A boundary is . ! ? or …
+// (optionally closed by a quote/bracket) followed by whitespace, or a newline, as in
+// Python Vesper. Pieces shorter than min_chars merge into the next one.
+pub fn split_sentences(buf: &str, min_chars: usize) -> (Vec<String>, String) {
+    let mut sentences = Vec::new();
+    let mut start = 0;
+    let mut chars = buf.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        let end = match c {
+            '\n' => i + 1,
+            '.' | '!' | '?' | '…' => {
+                let mut end = i + c.len_utf8();
+                if let Some(&(j, q)) = chars.peek()
+                    && matches!(q, '"' | '\'' | ')' | ']')
+                {
+                    end = j + q.len_utf8();
+                    chars.next();
+                }
+                match buf[end..].chars().next() {
+                    Some(next) if next.is_whitespace() => end,
+                    _ => continue,
+                }
+            }
+            _ => continue,
+        };
+        let piece = buf[start..end].trim();
+        if piece.is_empty() {
+            start = end;
+        } else if piece.chars().count() >= min_chars {
+            sentences.push(piece.to_string());
+            start = end;
+        }
+    }
+    (sentences, buf[start..].to_string())
+}
+
 pub fn speakable(text: &str) -> String {
     let mut plain = String::new();
     let mut rest = text;
@@ -88,6 +124,32 @@ pub fn speakable(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_sentences_emits_finished_sentences_only() {
+        assert_eq!(
+            split_sentences("Hi. This is a longer sentence here. And a tail", 10),
+            (
+                vec!["Hi. This is a longer sentence here.".to_string()],
+                " And a tail".to_string()
+            )
+        );
+        assert_eq!(
+            split_sentences("Pi is 3.14 today.\nNext", 5),
+            (vec!["Pi is 3.14 today.".to_string()], "Next".to_string())
+        );
+        assert_eq!(
+            split_sentences("She said \"go.\" Then left", 5),
+            (
+                vec!["She said \"go.\"".to_string()],
+                " Then left".to_string()
+            )
+        );
+        assert_eq!(
+            split_sentences("no end yet", 5),
+            (vec![], "no end yet".to_string())
+        );
+    }
 
     #[test]
     fn speakable_strips_markdown_and_links() {

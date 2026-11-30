@@ -7,31 +7,59 @@ use std::thread;
 
 use serde_json::{Value, json};
 
+use crate::tools::PORTED;
+
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, PartialEq)]
 pub enum BrainEvent {
-    Text(String),
-    Done,
+    // A new assistant message (e.g. the reply after a tool call) starts.
+    NewMessage,
+    Delta(String),
+    Done(Usage),
     Error(String),
 }
 
+#[derive(Debug, PartialEq)]
+pub struct Usage {
+    pub model: String,
+    pub input: u64,
+    pub output: u64,
+    pub cost: f64,
+}
+
+// Text arrives only as stream deltas; the full "assistant" lines repeat it, so they're ignored.
 pub fn parse_line(line: &str) -> Option<BrainEvent> {
     let v: Value = serde_json::from_str(line).ok()?;
     match v["type"].as_str()? {
-        "assistant" => {
-            let text: String = v["message"]["content"]
-                .as_array()?
-                .iter()
-                .filter(|block| block["type"] == "text")
-                .filter_map(|block| block["text"].as_str())
-                .collect();
-            (!text.is_empty()).then_some(BrainEvent::Text(text))
+        "stream_event" => {
+            let event = &v["event"];
+            match event["type"].as_str()? {
+                "message_start" => Some(BrainEvent::NewMessage),
+                "content_block_delta" if event["delta"]["type"] == "text_delta" => Some(
+                    BrainEvent::Delta(event["delta"]["text"].as_str()?.to_string()),
+                ),
+                _ => None,
+            }
         }
         "result" if v["is_error"] == true => Some(BrainEvent::Error(
             v["result"].as_str().unwrap_or("unknown error").to_string(),
         )),
-        "result" => Some(BrainEvent::Done),
+        "result" => {
+            let usage = &v["usage"];
+            let tokens = |k: &str| usage[k].as_u64().unwrap_or(0);
+            Some(BrainEvent::Done(Usage {
+                model: v["modelUsage"]
+                    .as_object()
+                    .and_then(|m| m.keys().next().cloned())
+                    .unwrap_or_else(|| "claude".into()),
+                input: tokens("input_tokens")
+                    + tokens("cache_creation_input_tokens")
+                    + tokens("cache_read_input_tokens"),
+                output: tokens("output_tokens"),
+                cost: v["total_cost_usd"].as_f64().unwrap_or(0.0),
+            }))
+        }
         _ => None,
     }
 }
@@ -48,8 +76,11 @@ impl Brain {
         cwd: &Path,
         wake: impl Fn() + Send + 'static,
     ) -> io::Result<(Brain, Receiver<BrainEvent>)> {
+        // A file, not an argument: with memory context the prompt can near Windows' 32k command-line cap.
+        let system_file = cwd.join("system.md");
+        std::fs::write(&system_file, system)?;
         let mut child = Command::new("claude")
-            .args(["-p", "--verbose"])
+            .args(["-p", "--verbose", "--include-partial-messages"])
             .args([
                 "--input-format",
                 "stream-json",
@@ -61,10 +92,19 @@ impl Brain {
             .args(["--setting-sources", "project", "--strict-mcp-config"])
             .args(["--mcp-config", mcp_config])
             .args(["--tools", "WebSearch"])
-            // Gated vesper tools (sends, deletes, launches) still ask through Python's own
-            // confirm dialog and deny on timeout; pre-approving here only skips the CLI's prompt.
-            .args(["--allowedTools", "WebSearch", "mcp__vesper__*"])
-            .args(["--system-prompt", system])
+            // Gated tools still ask the user (Rust: the app's approval card; Python: its own
+            // dialog) and deny on timeout; pre-approving here only skips the CLI's prompt.
+            .args([
+                "--allowedTools",
+                "WebSearch",
+                "mcp__vesper__*",
+                "mcp__py__*",
+            ])
+            // A tool ported to Rust hides its Python twin, so the brain can't pick the old one.
+            .arg("--disallowedTools")
+            .args(PORTED.iter().map(|t| format!("mcp__py__{t}_tool")))
+            .arg("--system-prompt-file")
+            .arg(&system_file)
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -112,16 +152,25 @@ mod tests {
 
     #[test]
     fn parse_line_maps_cli_stream_json() {
-        let text = r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":""},{"type":"text","text":"Hi, "},{"type":"text","text":"I'm Vesper."}]}}"#;
+        let start = r#"{"type":"stream_event","event":{"type":"message_start","message":{"model":"claude-haiku-4-5"}}}"#;
+        assert_eq!(parse_line(start), Some(BrainEvent::NewMessage));
+        let delta = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"one two"}}}"#;
+        assert_eq!(parse_line(delta), Some(BrainEvent::Delta("one two".into())));
+        let thinking = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm"}}}"#;
+        assert_eq!(parse_line(thinking), None);
+        let full =
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"one two"}]}}"#;
+        assert_eq!(parse_line(full), None);
+        let done = r#"{"type":"result","subtype":"success","is_error":false,"result":"Hi","total_cost_usd":0.0009,"usage":{"input_tokens":674,"cache_creation_input_tokens":10,"cache_read_input_tokens":5,"output_tokens":50},"modelUsage":{"claude-haiku-4-5":{}}}"#;
         assert_eq!(
-            parse_line(text),
-            Some(BrainEvent::Text("Hi, I'm Vesper.".into()))
+            parse_line(done),
+            Some(BrainEvent::Done(Usage {
+                model: "claude-haiku-4-5".into(),
+                input: 689,
+                output: 50,
+                cost: 0.0009
+            }))
         );
-        let thinking_only =
-            r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":""}]}}"#;
-        assert_eq!(parse_line(thinking_only), None);
-        let done = r#"{"type":"result","subtype":"success","is_error":false,"result":"Hi"}"#;
-        assert_eq!(parse_line(done), Some(BrainEvent::Done));
         let failed = r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}"#;
         assert_eq!(
             parse_line(failed),
