@@ -21,10 +21,16 @@ pub fn validate(vault: &Path, rel: &str) -> Result<PathBuf, String> {
     if path.components().any(|c| c == Component::ParentDir) {
         return Err(format!("path must not contain '..', got {rel:?}"));
     }
+    // "./finance" and "finance." (Windows drops trailing dots and spaces) are still finance/.
     let top = path
         .components()
-        .next()
-        .map(|c| c.as_os_str().to_string_lossy().to_lowercase());
+        .find(|c| *c != Component::CurDir)
+        .map(|c| {
+            c.as_os_str()
+                .to_string_lossy()
+                .trim_end_matches(['.', ' '])
+                .to_lowercase()
+        });
     if let Some(top) = top
         && FORBIDDEN_TOP.contains(&top.as_str())
     {
@@ -35,7 +41,14 @@ pub fn validate(vault: &Path, rel: &str) -> Result<PathBuf, String> {
 
 pub fn read_note(vault: &Path, rel: &str) -> String {
     let path = Path::new(rel);
-    if path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
+    // On Windows "/x" isn't absolute, but joining it lands at the vault drive's root.
+    let escapes = path.components().any(|c| {
+        matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    });
+    if escapes || rel.starts_with(['/', '\\']) {
         return format!("Error: {rel:?} is outside the vault.");
     }
     std::fs::read_to_string(vault.join(path)).unwrap_or_else(|_| format!("File not found: {rel}"))
@@ -190,6 +203,9 @@ mod tests {
         assert!(validate(v, "notes/../../x.md").is_err());
         assert!(validate(v, "Finance/2026-11.md").is_err());
         assert!(validate(v, "_trash/old.md").is_err());
+        assert!(validate(v, "./finance/x.md").is_err());
+        assert!(validate(v, "finance./x.md").is_err());
+        assert!(validate(v, "\\Windows\\x.md").is_err());
     }
 
     #[test]
@@ -208,6 +224,9 @@ mod tests {
         assert_eq!(read_note(&v, "ideas/a.md"), "one two");
         assert_eq!(read_note(&v, "nope.md"), "File not found: nope.md");
         assert!(read_note(&v, "../secret.md").contains("outside the vault"));
+        assert!(read_note(&v, "/Windows/win.ini").contains("outside the vault"));
+        assert!(read_note(&v, "\\Windows\\win.ini").contains("outside the vault"));
+        assert!(read_note(&v, "C:/Windows/win.ini").contains("outside the vault"));
         assert_eq!(
             write_workspace(&v, "drafts/active/x.md", "v1"),
             "Wrote 2 bytes to drafts/active/x.md."

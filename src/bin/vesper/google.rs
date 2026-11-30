@@ -298,6 +298,234 @@ pub fn delete_event(title: &str, date: &str) -> String {
     }
 }
 
+// Events with start times in [from, to) — YYYY-MM-DD, UTC midnights — for the calendar grid.
+pub fn events_between(from: &str, to: &str) -> Result<Vec<Event>, String> {
+    let query = [
+        ("timeMin", format!("{from}T00:00:00Z")),
+        ("timeMax", format!("{to}T00:00:00Z")),
+        ("maxResults", "250".into()),
+        ("singleEvents", "true".into()),
+        ("orderBy", "startTime".into()),
+    ];
+    Ok(items(&get(CALENDAR, &query)?)
+        .iter()
+        .map(|e| Event {
+            summary: e["summary"].as_str().unwrap_or("").to_string(),
+            start: event_start(e),
+        })
+        .collect())
+}
+
+// ---- sign-in ---------------------------------------------------------------
+
+// Python Vesper's google_auth.SCOPES.
+const SCOPES: &[&str] = &[
+    "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/calendar.readonly",
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/tasks",
+];
+
+fn env_value(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            let env =
+                std::fs::read_to_string(PathBuf::from(crate::PYTHON_VESPER).join(".env")).ok()?;
+            env.lines().find_map(|line| {
+                let value = line
+                    .trim()
+                    .strip_prefix(key)?
+                    .strip_prefix('=')?
+                    .trim()
+                    .trim_matches(['"', '\'']);
+                (!value.is_empty()).then(|| value.to_string())
+            })
+        })
+}
+
+fn percent_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+pub fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = text
+            .get(i + 1..i + 3)
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+            (b'+', _) => out.push(b' '),
+            (byte, _) => out.push(byte),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+// The authorization code from Google's redirect, only if it carries our state.
+pub fn callback_code(request_line: &str, state: &str) -> Result<String, String> {
+    let query = request_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|path| path.split_once('?'))
+        .map(|(_, q)| q)
+        .ok_or("Google didn't return a sign-in code")?;
+    let param = |name: &str| {
+        query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix(&format!("{name}=")))
+            .map(percent_decode)
+    };
+    if param("state").as_deref() != Some(state) {
+        return Err("sign-in reply didn't match this attempt; ignored".into());
+    }
+    param("code").ok_or_else(|| {
+        format!(
+            "Google sign-in failed: {}",
+            param("error").unwrap_or_else(|| "no code".into())
+        )
+    })
+}
+
+// Desktop OAuth with a loopback redirect: opens the consent page, waits for Google to send the
+// browser back to us, then writes the same authorized-user file google_auth.py would.
+pub fn reconnect(account: Option<&str>) -> Result<String, String> {
+    use std::io::{BufRead, BufReader, Write};
+    let existing: Value = std::fs::read_to_string(token_path(account))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let client_id = env_value("GOOGLE_CLIENT_ID")
+        .or_else(|| existing["client_id"].as_str().map(str::to_string))
+        .ok_or("GOOGLE_CLIENT_ID isn't set in Python Vesper's .env")?;
+    let client_secret = env_value("GOOGLE_CLIENT_SECRET")
+        .or_else(|| existing["client_secret"].as_str().map(str::to_string))
+        .ok_or("GOOGLE_CLIENT_SECRET isn't set in Python Vesper's .env")?;
+    // Random per attempt: a local page racing to the loopback port can't inject its own code.
+    let state = format!(
+        "{:x}{:x}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos()),
+        std::process::id()
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let redirect = format!(
+        "http://127.0.0.1:{}",
+        listener.local_addr().map_err(|e| e.to_string())?.port()
+    );
+    let url = format!(
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&state={}",
+        percent_encode(&client_id),
+        percent_encode(&redirect),
+        percent_encode(&SCOPES.join(" ")),
+        state
+    );
+    std::process::Command::new("explorer")
+        .arg(&url)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+
+    // Abandoning the consent page must not leave this thread waiting forever.
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            Err(_) => {
+                return Err(
+                    "Google sign-in timed out (no answer from the browser in 5 minutes)".into(),
+                );
+            }
+        }
+    };
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+    let mut request_line = String::new();
+    BufReader::new(&stream)
+        .read_line(&mut request_line)
+        .map_err(|e| e.to_string())?;
+    let reply = |stream: &mut std::net::TcpStream, page: &str| {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{page}",
+            page.len()
+        );
+    };
+    let code = match callback_code(&request_line, &state) {
+        Ok(code) => code,
+        Err(e) => {
+            reply(
+                &mut stream,
+                "Vesper couldn't finish connecting Google. You can close this tab.",
+            );
+            return Err(e);
+        }
+    };
+
+    let token: Value = ureq::post("https://oauth2.googleapis.com/token")
+        .send_form([
+            ("code", code),
+            ("client_id", client_id.clone()),
+            ("client_secret", client_secret.clone()),
+            ("redirect_uri", redirect),
+            ("grant_type", "authorization_code".to_string()),
+        ])
+        .map_err(|e| e.to_string())?
+        .body_mut()
+        .read_json()
+        .map_err(|e| e.to_string())?;
+    let access = token["access_token"]
+        .as_str()
+        .ok_or("no access token in Google's reply")?;
+    let refresh = token["refresh_token"]
+        .as_str()
+        .ok_or("no refresh token in Google's reply")?;
+    let expires = epoch_now() + token["expires_in"].as_i64().unwrap_or(3600);
+    let file = json!({
+        "token": access,
+        "refresh_token": refresh,
+        "token_uri": "https://oauth2.googleapis.com/token",
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "scopes": SCOPES,
+        "universe_domain": "googleapis.com",
+        "account": "",
+        "expiry": format!("{}.000000Z", iso(expires)),
+    });
+    std::fs::write(token_path(account), file.to_string()).map_err(|e| e.to_string())?;
+    reply(
+        &mut stream,
+        "Vesper is connected to Google. You can close this tab.",
+    );
+    Ok(format!(
+        "Google connected for {}.",
+        account.unwrap_or("primary")
+    ))
+}
+
 // ---- tasks (reminders) -----------------------------------------------------
 
 pub struct Reminder {
@@ -650,6 +878,15 @@ mod tests {
             "1 subscription-like email(s):\n  news@shop.com  —  Weekly deals"
         );
         assert_eq!(triage(&[], 3), "No emails in the last 3 day(s).");
+    }
+
+    #[test]
+    fn oauth_callback_checks_state_and_decodes_code() {
+        let line = "GET /?state=abc&code=4%2F0AQl%2Bx&scope=x HTTP/1.1";
+        assert_eq!(callback_code(line, "abc"), Ok("4/0AQl+x".to_string()));
+        assert!(callback_code(line, "other").is_err());
+        assert!(callback_code("GET /?error=access_denied&state=abc HTTP/1.1", "abc").is_err());
+        assert_eq!(percent_decode("a%20b+c%2F"), "a b c/");
     }
 
     #[test]

@@ -161,15 +161,21 @@ fn roots(conf: &Value) -> Vec<PathBuf> {
     out
 }
 
+// Credentials the brain must never read, on top of the user's configurable denylist.
+const ALWAYS_DENIED: &[&str] = &["google_token*", ".claude", "*.json.tmp", ".env", ".ssh"];
+
 fn denylist(conf: &Value) -> Vec<String> {
-    conf["filesearch_denylist"]
+    let user: Vec<String> = conf["filesearch_denylist"]
         .as_array()
         .map(|a| {
             a.iter()
                 .filter_map(|p| p.as_str().map(str::to_lowercase))
                 .collect()
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    user.into_iter()
+        .chain(ALWAYS_DENIED.iter().map(|d| d.to_string()))
+        .collect()
 }
 
 // True if the file name or any path segment (relative to its root) matches a denylist glob.
@@ -194,8 +200,9 @@ fn walk(roots: &[PathBuf], deny: &[String], visit: &mut dyn FnMut(&Path, &str) -
                 if denied(rel, deny) {
                     continue;
                 }
+                let hidden = entry.file_name().to_string_lossy().starts_with('.');
                 match entry.file_type() {
-                    Ok(t) if t.is_dir() => stack.push(path),
+                    Ok(t) if t.is_dir() && !hidden => stack.push(path),
                     Ok(t) if t.is_file() => {
                         let name = entry.file_name().to_string_lossy().into_owned();
                         if !visit(&path, &name) {
@@ -263,7 +270,17 @@ mod tests {
         std::fs::write(root.join("notes/b.txt"), "first\nhello world\n").unwrap();
         std::fs::write(root.join(".env"), "hello secret").unwrap();
         std::fs::write(root.join(".ssh/id"), "hello key").unwrap();
+        std::fs::create_dir_all(root.join(".claude/data")).unwrap();
+        std::fs::write(
+            root.join(".claude/data/google_token.json"),
+            "hello refresh_token",
+        )
+        .unwrap();
+        std::fs::write(root.join("google_token_jobs.json"), "hello refresh_token").unwrap();
+        // The user's denylist omits secrets; the built-in ones still apply.
         let conf = json!({"filesearch_roots": [root], "filesearch_denylist": [".env", ".ssh"]});
+        assert!(find_files(&conf, "google_token*", 10).starts_with("no files matching"));
+        assert!(search_files(&conf, "refresh_token", "*", 10).starts_with("no matches"));
 
         assert_eq!(
             find_files(&conf, "*.pdf", 10),

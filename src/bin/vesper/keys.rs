@@ -1,4 +1,6 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -10,6 +12,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 pub static PTT_DOWN: AtomicBool = AtomicBool::new(false);
 static PTT_VK: AtomicU32 = AtomicU32::new(0);
+// Hotkeys that are reported but not swallowed, with the ones currently held (to skip auto-repeat).
+static WATCHED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+static HELD: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+static PRESSES: OnceLock<Mutex<Sender<u32>>> = OnceLock::new();
+
+pub fn watch(codes: Vec<u32>) -> Receiver<u32> {
+    let (tx, rx) = mpsc::channel();
+    let _ = PRESSES.set(Mutex::new(tx));
+    *WATCHED.lock().unwrap() = codes;
+    rx
+}
 
 // Python Vesper's voice/keys.py names, so the same ptt_key value works in both apps.
 pub fn vk(name: &str) -> Option<u32> {
@@ -89,6 +102,19 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
             PTT_DOWN.store(down, Ordering::Relaxed);
             // Swallowed: holding the talk key doesn't type into the focused app.
             return LRESULT(1);
+        }
+        if WATCHED.lock().is_ok_and(|w| w.contains(&event.vkCode)) {
+            let down = wparam.0 as u32 == WM_KEYDOWN || wparam.0 as u32 == WM_SYSKEYDOWN;
+            if let Ok(mut held) = HELD.lock() {
+                if down && !held.contains(&event.vkCode) {
+                    held.push(event.vkCode);
+                    if let Some(Ok(tx)) = PRESSES.get().map(|p| p.lock()) {
+                        let _ = tx.send(event.vkCode);
+                    }
+                } else if !down {
+                    held.retain(|k| *k != event.vkCode);
+                }
+            }
         }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }

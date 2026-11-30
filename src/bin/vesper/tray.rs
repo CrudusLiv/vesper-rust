@@ -8,7 +8,7 @@ use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SetForegroundWindow, ShowWindow,
+    IsWindowVisible, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SetForegroundWindow, ShowWindow,
 };
 
 // The raw HWND as isize: HWND wraps a pointer, so it isn't Send, but tray callbacks run off the UI thread.
@@ -40,6 +40,10 @@ impl Window {
         }
     }
 
+    pub fn is_visible(self) -> bool {
+        unsafe { IsWindowVisible(HWND(self.0 as *mut c_void)) }.as_bool()
+    }
+
     pub fn hide(self) {
         unsafe {
             let _ = ShowWindow(HWND(self.0 as *mut c_void), SW_HIDE);
@@ -58,6 +62,7 @@ pub fn install(window: Window, ctx: egui::Context) -> Result<TrayIcon, Box<dyn E
     let menu_ctx = ctx.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
         if event.id == quit_id {
+            crate::speak::restore_all();
             std::process::exit(0);
         }
         if event.id == pause_id {

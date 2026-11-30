@@ -141,17 +141,19 @@ pub fn spawn(conf: &Value) -> Result<Sender<Say>, String> {
             .then(|| {
                 (conf["audio_duck_percent"].as_f64().unwrap_or(25.0) / 100.0).clamp(0.0, 1.0) as f32
             });
-        let mut ducked: Vec<(ISimpleAudioVolume, f32)> = Vec::new();
         loop {
             let first = match rx.recv_timeout(Duration::from_millis(150)) {
                 Ok(say) => say,
                 Err(RecvTimeoutError::Timeout) => {
-                    if !SPEAKING.load(Ordering::Relaxed) && !ducked.is_empty() {
-                        restore(std::mem::take(&mut ducked));
+                    if !SPEAKING.load(Ordering::Relaxed) {
+                        restore_all();
                     }
                     continue;
                 }
-                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    restore_all();
+                    break;
+                }
             };
             // Everything queued before the latest Stop is stale: the user talked over Vesper.
             let mut batch = vec![first];
@@ -166,10 +168,8 @@ pub fn spawn(conf: &Value) -> Result<Sender<Say>, String> {
                 if text.is_empty() || crate::config::paused() {
                     continue;
                 }
-                if let Some(ratio) = duck_ratio
-                    && ducked.is_empty()
-                {
-                    ducked = duck(ratio);
+                if let Some(ratio) = duck_ratio {
+                    duck(ratio);
                 }
                 speak(&mut engine, &text);
             }
@@ -206,31 +206,28 @@ fn stop(engine: &Engine) {
     }
 }
 
-// Lowers every other app's audio session while Vesper talks (Python's audio_duck.py);
-// returns what to put back.
-fn duck(ratio: f32) -> Vec<(ISimpleAudioVolume, f32)> {
-    let own = std::process::id();
-    let mut ducked = Vec::new();
-    let sessions = unsafe {
+// Lowers every other app's audio session while Vesper talks (Python's audio_duck.py).
+// Tracked by process id so Quit (any thread) can put the volumes back.
+static DUCKED: Mutex<Vec<(u32, f32)>> = Mutex::new(Vec::new());
+
+fn for_each_session(mut visit: impl FnMut(u32, &ISimpleAudioVolume)) {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let Ok(devices) =
             CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
         else {
-            return ducked;
+            return;
         };
         let Ok(speakers) = devices.GetDefaultAudioEndpoint(eRender, eConsole) else {
-            return ducked;
+            return;
         };
         let Ok(manager) = speakers.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
-            return ducked;
+            return;
         };
         let Ok(sessions) = manager.GetSessionEnumerator() else {
-            return ducked;
+            return;
         };
-        sessions
-    };
-    let count = unsafe { sessions.GetCount() }.unwrap_or(0);
-    for i in 0..count {
-        unsafe {
+        for i in 0..sessions.GetCount().unwrap_or(0) {
             let Ok(control) = sessions.GetSession(i) else {
                 continue;
             };
@@ -238,28 +235,48 @@ fn duck(ratio: f32) -> Vec<(ISimpleAudioVolume, f32)> {
                 .cast::<IAudioSessionControl2>()
                 .and_then(|c| c.GetProcessId())
                 .unwrap_or(0);
-            if pid == 0 || pid == own {
-                continue;
-            }
-            let Ok(volume) = control.cast::<ISimpleAudioVolume>() else {
-                continue;
-            };
-            if let Ok(original) = volume.GetMasterVolume()
-                && volume
-                    .SetMasterVolume(original * ratio, std::ptr::null())
-                    .is_ok()
-            {
-                ducked.push((volume, original));
+            if let Ok(volume) = control.cast::<ISimpleAudioVolume>() {
+                visit(pid, &volume);
             }
         }
     }
-    ducked
 }
 
-fn restore(ducked: Vec<(ISimpleAudioVolume, f32)>) {
-    for (volume, original) in ducked {
-        let _ = unsafe { volume.SetMasterVolume(original, std::ptr::null()) };
+fn duck(ratio: f32) {
+    let Ok(mut ducked) = DUCKED.lock() else {
+        return;
+    };
+    if !ducked.is_empty() {
+        return;
     }
+    let own = std::process::id();
+    for_each_session(|pid, volume| unsafe {
+        if pid == 0 || pid == own {
+            return;
+        }
+        if let Ok(original) = volume.GetMasterVolume()
+            && volume
+                .SetMasterVolume(original * ratio, std::ptr::null())
+                .is_ok()
+        {
+            ducked.push((pid, original));
+        }
+    });
+}
+
+pub fn restore_all() {
+    let Ok(mut ducked) = DUCKED.lock() else {
+        return;
+    };
+    if ducked.is_empty() {
+        return;
+    }
+    for_each_session(|pid, volume| {
+        if let Some(&(_, original)) = ducked.iter().find(|(p, _)| *p == pid) {
+            let _ = unsafe { volume.SetMasterVolume(original, std::ptr::null()) };
+        }
+    });
+    ducked.clear();
 }
 
 // Splits finished sentences off the front of a streaming reply. A boundary is . ! ? or …

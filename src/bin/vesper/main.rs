@@ -16,11 +16,13 @@ mod keys;
 mod kokoro;
 mod mcp;
 mod pc;
+mod screen;
 mod search;
 mod sense;
 mod speak;
 mod tools;
 mod tray;
+mod ui;
 mod vault;
 mod voice;
 
@@ -67,6 +69,9 @@ from the fresh result.";
 const MIN_SPOKEN_CHARS: usize = 24;
 const PYTHON_VESPER: &str = r"D:\GitHub\Vesper";
 // Python Vesper's confirm_timeout_seconds default.
+const POPUP_SIZE: f32 = 190.0;
+const MAX_BRAIN_RESTARTS: u32 = 5;
+static POPUP_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(30);
 
 enum Who {
@@ -76,6 +81,12 @@ enum Who {
 }
 
 struct App {
+    mcp: String,
+    brain_restarts: u32,
+    screen_events: Receiver<screen::ScreenOut>,
+    // Some(since) while the mini orb popup is up (Vesper speaking while hidden in the tray).
+    popup: Option<Instant>,
+    panels: ui::Panels,
     brain: Option<(Brain, Receiver<BrainEvent>)>,
     log: Vec<(Who, String)>,
     input: String,
@@ -135,7 +146,6 @@ fn listen_for_approvals(on_request: impl Fn(Approval) + Send + 'static) -> std::
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let dir = data_dir();
-        let brain_dir = dir.join("brain");
         let mut log = Vec::new();
 
         let window = tray::Window::of(cc);
@@ -170,18 +180,13 @@ impl App {
                 "env": { "VESPER_APPROVE_PORT": approve_port.to_string() },
             },
         }});
-        let ctx = cc.egui_ctx.clone();
-        let brain = std::fs::create_dir_all(&brain_dir)
-            .and_then(|()| {
-                Brain::spawn(
-                    &system_prompt(&dir),
-                    &mcp.to_string(),
-                    &brain_dir,
-                    move || ctx.request_repaint(),
-                )
-            })
+        let mcp = mcp.to_string();
+        let brain = start_brain(&mcp, &cc.egui_ctx)
             .map_err(|e| log.push((Who::System, format!("couldn't start claude: {e}"))))
             .ok();
+        if !dir.join("config.json").exists() {
+            log.push((Who::System, "First run: set your vault folder and city in Settings, then reconnect Google there.".into()));
+        }
 
         let model = dir.join("models").join("ggml-base.en.bin");
         let voice = if model.exists() {
@@ -216,15 +221,36 @@ impl App {
             });
         }
 
+        let (screen_tx, screen_events) = mpsc::channel();
+        let ctx = cc.egui_ctx.clone();
+        screen::spawn(&conf, move |out| {
+            if let (screen::ScreenOut::Answer(_), Some(w)) = (&out, window) {
+                w.reveal();
+            }
+            let _ = screen_tx.send(out);
+            ctx.request_repaint();
+        });
+
         let sense = thread::spawn(sense::run);
 
         let (heartbeat_tx, heartbeat) = mpsc::channel();
         let conversation = Arc::new(Mutex::new(Vec::new()));
         let ctx = cc.egui_ctx.clone();
+        let checks_tx = heartbeat_tx.clone();
+        let checks_ctx = cc.egui_ctx.clone();
+        thread::spawn(move || {
+            for problem in boot_problems() {
+                let _ = checks_tx.send(heartbeat::Out::Notice(problem));
+            }
+            checks_ctx.request_repaint();
+        });
         heartbeat::spawn(
             move |out| {
                 // Spoken lines surface the window (without focus), as Python's speaking popup did.
-                if let (heartbeat::Out::Speak(_), Some(w)) = (&out, window) {
+                if let (heartbeat::Out::Speak(_), Some(w)) = (&out, window)
+                    && !w.is_visible()
+                {
+                    POPUP_PENDING.store(true, std::sync::atomic::Ordering::Relaxed);
                     w.reveal();
                 }
                 let _ = heartbeat_tx.send(out);
@@ -241,6 +267,11 @@ impl App {
             sense: Some(sense),
             speaker,
             heartbeat,
+            panels: ui::Panels::new(),
+            mcp,
+            brain_restarts: 0,
+            screen_events,
+            popup: None,
             conversation,
             approvals,
             unclear_answers: 0,
@@ -314,6 +345,31 @@ impl App {
             approval.answer(outcome);
         }
         true
+    }
+
+    // Python Vesper's mini popup: a small always-on-top orb docked middle-right while it speaks.
+    fn enter_popup(&mut self, ctx: &egui::Context) {
+        let screen = ctx
+            .input(|i| i.viewport().monitor_size)
+            .unwrap_or(vec2(1920.0, 1080.0));
+        ctx.send_viewport_cmd(ViewportCommand::Decorations(false));
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(POPUP_SIZE, POPUP_SIZE)));
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(
+            screen.x - POPUP_SIZE - 24.0,
+            (screen.y - POPUP_SIZE) / 2.0,
+        )));
+        self.popup = Some(Instant::now());
+    }
+
+    fn leave_popup(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(420.0, 640.0)));
+        self.popup = None;
+        if let Some(w) = self.window {
+            w.hide();
+        }
     }
 
     fn flush_speech(&mut self) {
@@ -430,11 +486,32 @@ impl eframe::App for App {
                     self.flush_speech();
                     self.reply_open = false;
                     self.thinking = false;
-                    self.log.push((Who::System, e));
+                    // Python's supervisor: a dead brain process is restarted, not left for dead.
+                    if e == brain::EXITED && self.brain_restarts < MAX_BRAIN_RESTARTS {
+                        self.brain_restarts += 1;
+                        self.brain = start_brain(&self.mcp, ui.ctx()).ok();
+                        self.log.push((Who::System, "brain restarted".into()));
+                    } else {
+                        self.log.push((Who::System, e));
+                    }
                 }
             }
         }
 
+        let screen_events: Vec<screen::ScreenOut> = self.screen_events.try_iter().collect();
+        for event in screen_events {
+            match event {
+                screen::ScreenOut::Captured(n) => self.log.push((
+                    Who::System,
+                    format!("screen captured ({n}) — press the ask key"),
+                )),
+                screen::ScreenOut::Answer(text) => self.log.push((Who::Vesper, text)),
+                screen::ScreenOut::Dismissed => {
+                    self.log.push((Who::System, "screen read cleared".into()))
+                }
+                screen::ScreenOut::Error(e) => self.log.push((Who::System, e)),
+            }
+        }
         let proactive: Vec<heartbeat::Out> = self.heartbeat.try_iter().collect();
         for out in proactive {
             match out {
@@ -461,7 +538,9 @@ impl eframe::App for App {
                 VoiceEvent::Heard(text) => {
                     self.listening = false;
                     self.thinking = false;
-                    if !text.is_empty() && !self.answer_by_voice(&text) {
+                    if !text.is_empty()
+                        && (killswitch_phrase(&text).is_some() || !self.answer_by_voice(&text))
+                    {
                         self.input = text;
                         self.send();
                     }
@@ -549,7 +628,27 @@ impl eframe::App for App {
             approval.answer(outcome);
         }
 
+        if POPUP_PENDING.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.enter_popup(ui.ctx());
+        }
+        if let Some(since) = self.popup {
+            // Done talking (with a grace period for the first sentence to synthesize): back to the tray.
+            if !speak::SPEAKING.load(std::sync::atomic::Ordering::Relaxed)
+                && since.elapsed() > Duration::from_secs(4)
+            {
+                self.leave_popup(ui.ctx());
+            } else {
+                egui::CentralPanel::default().show(ui, |ui| self.orb(ui));
+                return;
+            }
+        }
+        egui::Panel::top("tabs").show(ui, |ui| self.panels.tab_bar(ui));
+        if self.panels.tab != ui::Tab::Chat {
+            egui::CentralPanel::default().show(ui, |ui| self.panels.show(ui));
+            return;
+        }
         egui::CentralPanel::default().show(ui, |ui| {
+            self.panels.weather_line(ui);
             self.orb(ui);
             ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
                 for (who, text) in &self.log {
@@ -609,6 +708,45 @@ fn persona(dir: &Path) -> String {
 }
 
 // --system-prompt replaces Claude Code's default prompt, which is what normally supplies the date.
+fn start_brain(mcp: &str, ctx: &egui::Context) -> std::io::Result<(Brain, Receiver<BrainEvent>)> {
+    let dir = data_dir();
+    let brain_dir = dir.join("brain");
+    std::fs::create_dir_all(&brain_dir)?;
+    let ctx = ctx.clone();
+    Brain::spawn(&system_prompt(&dir), mcp, &brain_dir, move || {
+        ctx.request_repaint()
+    })
+}
+
+// Python Vesper's boot checks: things that silently break features, reported once at startup.
+fn boot_problems() -> Vec<String> {
+    use std::os::windows::process::CommandExt;
+    let dir = data_dir();
+    let mut problems = Vec::new();
+    let claude = std::process::Command::new("claude")
+        .arg("--version")
+        .creation_flags(0x0800_0000)
+        .output();
+    if !claude.is_ok_and(|o| o.status.success()) {
+        problems.push("claude CLI not found on PATH — the brain can't start".into());
+    }
+    if !dir.join("models/ggml-base.en.bin").is_file() {
+        problems.push("Whisper model missing — voice input is off".into());
+    }
+    if !dir.join("models/kokoro/model_quantized.onnx").is_file() {
+        problems.push("Kokoro model missing — using the Windows voice".into());
+    }
+    if config::vault_dir(&config::load()).is_none() {
+        problems.push(
+            "vault_path isn't set or doesn't exist — memory, notes and deadlines are off".into(),
+        );
+    }
+    if matches!(google::auth(None), google::Auth::Dead) {
+        problems.push("Google sign-in expired — reconnect it in Settings".into());
+    }
+    problems
+}
+
 fn system_prompt(dir: &Path) -> String {
     let t = unsafe { GetLocalTime() };
     let mut prompt = format!(

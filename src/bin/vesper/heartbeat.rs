@@ -73,7 +73,8 @@ pub fn spawn(out: impl Fn(Out) + Send + 'static, conversation: Arc<Mutex<Vec<Tur
             last_on_ac: None,
         };
         loop {
-            hb.poll();
+            // A malformed PDF or similar must not end the heartbeat for the whole session.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hb.poll()));
             thread::sleep(POLL);
         }
     });
@@ -544,6 +545,8 @@ impl Heartbeat {
         if python_vesper_running() || config::paused() {
             return;
         }
+        // Python may have run checks since our last poll; never write back a stale copy.
+        self.state = load_state();
         let conf = config::load();
         self.check_activity(&conf);
         if is_quiet(&conf, clock.minutes_of_day()) {
@@ -1032,9 +1035,9 @@ impl Heartbeat {
         if !enabled(conf, "deadline_import_enabled", true) {
             return;
         }
-        let Some((path, md)) = self.deadlines_md(conf) else {
+        if self.deadlines_md(conf).is_none() {
             return;
-        };
+        }
         let days = conf["deadline_import_lookahead_days"]
             .as_i64()
             .unwrap_or(30);
@@ -1080,6 +1083,10 @@ impl Heartbeat {
             add_days(&today, -back).unwrap_or_default(),
             add_days(&today, days).unwrap_or_default(),
         );
+        // Read after the calendar fetch, so an edit made meanwhile isn't overwritten.
+        let Some((path, md)) = self.deadlines_md(conf) else {
+            return;
+        };
         let (text, added, removed) = sync_deadlines(&md, &pairs, &keywords, (&window.0, &window.1));
         if added.is_empty() && removed.is_empty() {
             return;
@@ -1143,10 +1150,11 @@ impl Heartbeat {
             vault.join(format!("daily/{today}.md")),
             vault.join(format!("daily/{yesterday}.md")),
         ] {
-            let Ok(mut text) = std::fs::read_to_string(&file) else {
+            let Ok(text) = std::fs::read_to_string(&file) else {
                 continue;
             };
             let tags = gcal_tags(&text);
+            let mut synced_lines = Vec::new();
             if tags.is_empty() {
                 continue;
             }
@@ -1163,9 +1171,16 @@ impl Heartbeat {
                     Ok(None) => "duplicate".into(),
                     Err(_) => continue,
                 };
-                text = text.replacen(&line, &format!("{} [synced:{id}]", line.trim_end()), 1);
+                synced_lines.push((line.clone(), format!("{} [synced:{id}]", line.trim_end())));
             }
-            let _ = std::fs::write(&file, text);
+            // Re-read after the network calls so edits made meanwhile survive.
+            let Ok(mut fresh) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            for (line, marked) in synced_lines {
+                fresh = fresh.replacen(&line, &marked, 1);
+            }
+            let _ = std::fs::write(&file, fresh);
         }
         if created > 0 {
             self.post(

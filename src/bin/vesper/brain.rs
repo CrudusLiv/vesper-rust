@@ -8,6 +8,7 @@ use std::thread;
 use serde_json::{Value, json};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const EXITED: &str = "brain process exited";
 
 #[derive(Debug, PartialEq)]
 pub enum BrainEvent {
@@ -114,7 +115,7 @@ impl Brain {
                     wake();
                 }
             }
-            let _ = tx.send(BrainEvent::Error("brain process exited".into()));
+            let _ = tx.send(BrainEvent::Error(EXITED.into()));
             wake();
         });
         Ok((
@@ -134,6 +135,55 @@ impl Brain {
         writeln!(self.stdin, "{msg}")?;
         self.stdin.flush()
     }
+}
+
+// One stateless message with arbitrary content blocks (screenshots for screen read).
+pub fn one_shot_content(system: &str, content: Value) -> io::Result<String> {
+    let dir = crate::data_dir().join("brain");
+    std::fs::create_dir_all(&dir)?;
+    let system_file = dir.join("one_shot_vision.md");
+    std::fs::write(&system_file, system)?;
+    let mut child = Command::new("claude")
+        .args([
+            "-p",
+            "--verbose",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+        ])
+        .args(["--include-partial-messages", "--tools", ""])
+        .args([
+            "--setting-sources",
+            "project",
+            "--strict-mcp-config",
+            "--no-session-persistence",
+        ])
+        .arg("--system-prompt-file")
+        .arg(&system_file)
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()?;
+    let message = json!({"type": "user", "message": {"role": "user", "content": content}});
+    {
+        let mut stdin = child.stdin.take().expect("stdin is piped");
+        writeln!(stdin, "{message}")?;
+    }
+    let mut answer = String::new();
+    let stdout = child.stdout.take().expect("stdout is piped");
+    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        match parse_line(&line) {
+            Some(BrainEvent::Delta(text)) => answer.push_str(&text),
+            Some(BrainEvent::Error(e)) => return Err(io::Error::other(e)),
+            Some(BrainEvent::Done(_)) => break,
+            _ => {}
+        }
+    }
+    let _ = child.kill();
+    Ok(answer.trim().to_string())
 }
 
 // A single stateless call (no tools, no session), e.g. distilling the day's conversation.
