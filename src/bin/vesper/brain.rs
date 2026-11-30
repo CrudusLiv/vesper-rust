@@ -136,6 +136,45 @@ impl Brain {
     }
 }
 
+// A single stateless call (no tools, no session), e.g. distilling the day's conversation.
+pub fn one_shot(system: &str, prompt: &str, model: &str) -> io::Result<String> {
+    let dir = crate::data_dir().join("brain");
+    std::fs::create_dir_all(&dir)?;
+    let system_file = dir.join("one_shot_system.md");
+    std::fs::write(&system_file, system)?;
+    let mut child = Command::new("claude")
+        .args([
+            "-p",
+            "--output-format",
+            "text",
+            "--model",
+            model,
+            "--tools",
+            "",
+        ])
+        .args([
+            "--setting-sources",
+            "project",
+            "--strict-mcp-config",
+            "--no-session-persistence",
+        ])
+        .arg("--system-prompt-file")
+        .arg(&system_file)
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .expect("stdin is piped")
+        .write_all(prompt.as_bytes())?;
+    let output = child.wait_with_output()?;
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -26,6 +26,7 @@ pub struct Stamp {
 }
 
 struct Row {
+    ts: String,
     amount: f64,
     kind: String,
     category: String,
@@ -90,6 +91,51 @@ pub fn log(
     } else {
         format!("Logged {CURRENCY}{amount:.2} income under {category}.")
     })
+}
+
+// One day's entries ("YYYY-MM-DD") for the nightly vault rollup, like Python's day_summary().
+pub fn day_summary(vault: &Path, day: &str) -> String {
+    let (Some(month), Some(md)) = (day.get(..7), day.get(5..10)) else {
+        return String::new();
+    };
+    let Ok(text) = std::fs::read_to_string(vault.join(format!("finance/{month}.md"))) else {
+        return String::new();
+    };
+    let rows: Vec<Row> = parse_rows(&text)
+        .into_iter()
+        .filter(|r| r.ts.starts_with(md))
+        .collect();
+    if rows.is_empty() {
+        return String::new();
+    }
+    let spent: f64 = rows
+        .iter()
+        .filter(|r| r.kind == "expense")
+        .map(|r| r.amount)
+        .sum();
+    let mut lines = vec![format!("{CURRENCY}{spent:.2} spent today")];
+    if rows.iter().any(|r| r.kind == "income") {
+        let income: f64 = rows
+            .iter()
+            .filter(|r| r.kind == "income")
+            .map(|r| r.amount)
+            .sum();
+        lines.push(format!("  income: {CURRENCY}{income:.2}"));
+    }
+    let mut by_category: Vec<(String, f64)> = Vec::new();
+    for row in rows.iter().filter(|r| r.kind == "expense") {
+        match by_category.iter_mut().find(|(c, _)| *c == row.category) {
+            Some((_, sum)) => *sum += row.amount,
+            None => by_category.push((row.category.clone(), row.amount)),
+        }
+    }
+    by_category.sort_by(|a, b| b.1.total_cmp(&a.1));
+    lines.extend(
+        by_category
+            .iter()
+            .map(|(c, a)| format!("  {c}: {CURRENCY}{a:.2}")),
+    );
+    lines.join("\n")
 }
 
 fn month_header(now: &Stamp) -> String {
@@ -183,6 +229,7 @@ fn parse_rows(text: &str) -> Vec<Row> {
                 .ok()?;
             let kind = cells[3];
             (kind == "expense" || kind == "income").then(|| Row {
+                ts: cells[1].to_string(),
                 amount,
                 kind: kind.to_string(),
                 category: cells[4].trim_matches('`').to_string(),

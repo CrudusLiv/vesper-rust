@@ -1,12 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod brain;
+mod clock;
 mod config;
 mod context;
 mod embed;
 mod files;
 mod finance;
+mod github;
 mod google;
+mod heartbeat;
+mod intake;
+mod jobs;
 mod mcp;
 mod pc;
 mod search;
@@ -24,6 +29,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -58,9 +64,6 @@ from the fresh result.";
 // Python's stream_min_sentence_chars default.
 const MIN_SPOKEN_CHARS: usize = 24;
 const PYTHON_VESPER: &str = r"D:\GitHub\Vesper";
-// Same defaults as Python Vesper's idle_return_threshold_minutes / idle_return_cooldown_minutes.
-const WELCOME_BACK_AFTER: Duration = Duration::from_secs(20 * 60);
-const WELCOME_COOLDOWN: Duration = Duration::from_secs(15 * 60);
 // Python Vesper's confirm_timeout_seconds default.
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -83,8 +86,8 @@ struct App {
     reply_open: bool,
     unspoken: String,
     speaker: Option<Sender<Say>>,
-    returned: Receiver<u32>,
-    last_welcome: Option<Instant>,
+    heartbeat: Receiver<heartbeat::Out>,
+    conversation: Arc<Mutex<Vec<heartbeat::Turn>>>,
     approvals: Receiver<Approval>,
     pending: VecDeque<(Approval, Instant)>,
 }
@@ -199,19 +202,22 @@ impl App {
             .map_err(|e| log.push((Who::System, format!("speech off: {e}"))))
             .ok();
 
-        let (returned_tx, returned) = mpsc::channel();
+        let sense = thread::spawn(sense::run);
+
+        let (heartbeat_tx, heartbeat) = mpsc::channel();
+        let conversation = Arc::new(Mutex::new(Vec::new()));
         let ctx = cc.egui_ctx.clone();
-        let sense = thread::spawn(move || {
-            sense::run(move |idle_ms| {
-                if idle_ms >= WELCOME_BACK_AFTER.as_millis() as u32 {
-                    let _ = returned_tx.send(idle_ms);
-                    if let Some(w) = window {
-                        w.reveal();
-                    }
-                    ctx.request_repaint();
+        heartbeat::spawn(
+            move |out| {
+                // Spoken lines surface the window (without focus), as Python's speaking popup did.
+                if let (heartbeat::Out::Speak(_), Some(w)) = (&out, window) {
+                    w.reveal();
                 }
-            })
-        });
+                let _ = heartbeat_tx.send(out);
+                ctx.request_repaint();
+            },
+            Arc::clone(&conversation),
+        );
 
         App {
             brain,
@@ -220,8 +226,8 @@ impl App {
             thinking: false,
             sense: Some(sense),
             speaker,
-            returned,
-            last_welcome: None,
+            heartbeat,
+            conversation,
             approvals,
             pending: VecDeque::new(),
             // Without a tray icon, X must really quit or the app would be unreachable.
@@ -241,7 +247,18 @@ impl App {
         }
         self.input.clear();
         self.log.push((Who::You, text.clone()));
+        self.remember_turn("user", &text);
         self.ask(&text);
+    }
+
+    fn remember_turn(&self, role: &'static str, text: &str) {
+        if let Ok(mut turns) = self.conversation.lock() {
+            turns.push(heartbeat::Turn {
+                role,
+                text: text.to_string(),
+                day: clock::Local::now().today(),
+            });
+        }
     }
 
     fn flush_speech(&mut self) {
@@ -255,24 +272,6 @@ impl App {
         if let Some(speaker) = &self.speaker {
             let _ = speaker.send(say);
         }
-    }
-
-    fn welcome_back(&mut self, idle_ms: u32) {
-        let cooled = self
-            .last_welcome
-            .is_none_or(|t| t.elapsed() >= WELCOME_COOLDOWN);
-        if !cooled || self.thinking {
-            return;
-        }
-        self.last_welcome = Some(Instant::now());
-        let minutes = idle_ms / 60_000;
-        self.log
-            .push((Who::System, format!("welcome back (away {minutes} min)")));
-        self.ask(&format!(
-            "[Automatic check-in, not typed by the user] The user just came back to the PC after \
-             {minutes} minutes away. Greet them briefly and mention anything due soon (today's \
-             calendar events, deadlines) using your tools. Two or three short sentences."
-        ));
     }
 
     fn ask(&mut self, text: &str) {
@@ -364,6 +363,9 @@ impl eframe::App for App {
                     }
                 }
                 BrainEvent::Done(usage) => {
+                    if let Some((Who::Vesper, reply)) = self.log.last() {
+                        self.remember_turn("assistant", &reply.clone());
+                    }
                     self.flush_speech();
                     self.reply_open = false;
                     self.thinking = false;
@@ -378,9 +380,15 @@ impl eframe::App for App {
             }
         }
 
-        let returns: Vec<u32> = self.returned.try_iter().collect();
-        if let Some(&idle_ms) = returns.last() {
-            self.welcome_back(idle_ms);
+        let proactive: Vec<heartbeat::Out> = self.heartbeat.try_iter().collect();
+        for out in proactive {
+            match out {
+                heartbeat::Out::Speak(text) => {
+                    self.say(Say::Text(text.clone()));
+                    self.log.push((Who::Vesper, text));
+                }
+                heartbeat::Out::Notice(text) => self.log.push((Who::System, text)),
+            }
         }
 
         let heard: Vec<VoiceEvent> = self.voice.iter().flat_map(|rx| rx.try_iter()).collect();

@@ -1,17 +1,18 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use windows::Win32::System::SystemInformation::GetSystemTime;
 
+use crate::clock::{add_days, epoch_now, iso};
 use crate::context::is_date;
 
 const CALENDAR: &str = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 const TASKS: &str = "https://tasks.googleapis.com/tasks/v1/lists/@default/tasks";
 const GMAIL: &str = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
 const LIST_SHOWN: usize = 10;
+const RECONNECT: &str = "Google isn't connected — reconnect it in Python Vesper's settings";
 
 // Python Vesper's voice/tools/email.py keyword lists.
-const URGENT_KEYWORDS: &[&str] = &[
+pub const URGENT_KEYWORDS: &[&str] = &[
     "urgent",
     "asap",
     "deadline",
@@ -34,73 +35,34 @@ const SUBSCRIPTION_HINTS: &[&str] = &[
     "weekly",
 ];
 
-// ---- time ------------------------------------------------------------------
-
-// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
-}
-
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (
-        if m <= 2 {
-            yoe + era * 400 + 1
-        } else {
-            yoe + era * 400
-        },
-        m,
-        d,
-    )
-}
-
-pub fn add_days(date: &str, n: i64) -> Option<String> {
-    if !is_date(date) {
-        return None;
-    }
-    let part = |r: std::ops::Range<usize>| date[r].parse::<i64>().ok();
-    let days = days_from_civil(part(0..4)?, part(5..7)?, part(8..10)?) + n;
-    let (y, m, d) = civil_from_days(days);
-    Some(format!("{y:04}-{m:02}-{d:02}"))
-}
-
-fn epoch_now() -> i64 {
-    let t = unsafe { GetSystemTime() };
-    days_from_civil(t.wYear.into(), t.wMonth.into(), t.wDay.into()) * 86_400
-        + i64::from(t.wHour) * 3600
-        + i64::from(t.wMinute) * 60
-        + i64::from(t.wSecond)
-}
-
-// "YYYY-MM-DDTHH:MM:SS" in UTC.
-fn iso(epoch: i64) -> String {
-    let (y, m, d) = civil_from_days(epoch.div_euclid(86_400));
-    let secs = epoch.rem_euclid(86_400);
-    format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}",
-        secs / 3600,
-        secs / 60 % 60,
-        secs % 60
-    )
-}
-
 // ---- auth ------------------------------------------------------------------
 
-// Python Vesper's google_auth.py keeps a google-auth "authorized user" file; reusing it
-// means no second sign-in. The first-time consent flow still lives in Python's settings.
-fn token_path() -> PathBuf {
-    PathBuf::from(crate::PYTHON_VESPER).join(".claude/data/google_token.json")
+// Python Vesper's google_auth.py keeps google-auth "authorized user" files: google_token.json
+// for the primary account, google_token_<name>.json for extra ones. Reusing them means no
+// second sign-in; the first-time consent flow still lives in Python's settings.
+fn token_path(account: Option<&str>) -> PathBuf {
+    let data = PathBuf::from(crate::PYTHON_VESPER).join(".claude/data");
+    match account {
+        None => data.join("google_token.json"),
+        Some(name) => data.join(format!("google_token_{name}.json")),
+    }
+}
+
+pub fn accounts() -> Vec<Option<String>> {
+    let data = PathBuf::from(crate::PYTHON_VESPER).join(".claude/data");
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(data).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == "google_token.json" {
+            out.insert(0, None);
+        } else if let Some(account) = name
+            .strip_prefix("google_token_")
+            .and_then(|n| n.strip_suffix(".json"))
+        {
+            out.push(Some(account.to_string()));
+        }
+    }
+    out
 }
 
 pub fn needs_refresh(expiry: Option<&str>, now: i64) -> bool {
@@ -110,43 +72,66 @@ pub fn needs_refresh(expiry: Option<&str>, now: i64) -> bool {
         .is_none_or(|e| e <= soon.as_str())
 }
 
-fn access_token() -> Result<String, String> {
-    let path = token_path();
-    let reconnect = "Google isn't connected — reconnect it in Python Vesper's settings";
-    let raw = std::fs::read_to_string(&path).map_err(|_| reconnect.to_string())?;
-    let mut token: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+pub enum Auth {
+    Token(String),
+    // Google rejected the refresh token: only a fresh sign-in fixes it.
+    Dead,
+    Unavailable(String),
+}
+
+pub fn auth(account: Option<&str>) -> Auth {
+    let path = token_path(account);
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return Auth::Dead;
+    };
+    let Ok(mut token) = serde_json::from_str::<Value>(&raw) else {
+        return Auth::Dead;
+    };
     let now = epoch_now();
     if !needs_refresh(token["expiry"].as_str(), now)
         && let Some(access) = token["token"].as_str()
     {
-        return Ok(access.to_string());
+        return Auth::Token(access.to_string());
     }
     let field = |k: &str| token[k].as_str().unwrap_or("").to_string();
     let token_uri = token["token_uri"]
         .as_str()
         .unwrap_or("https://oauth2.googleapis.com/token")
         .to_string();
-    let fresh: Value = ureq::post(&token_uri)
-        .send_form([
-            ("client_id", field("client_id")),
-            ("client_secret", field("client_secret")),
-            ("refresh_token", field("refresh_token")),
-            ("grant_type", "refresh_token".to_string()),
-        ])
-        .map_err(|e| format!("{reconnect} ({e})"))?
-        .body_mut()
-        .read_json()
-        .map_err(|e| e.to_string())?;
-    let access = fresh["access_token"].as_str().ok_or(reconnect)?.to_string();
+    let response = ureq::post(&token_uri).send_form([
+        ("client_id", field("client_id")),
+        ("client_secret", field("client_secret")),
+        ("refresh_token", field("refresh_token")),
+        ("grant_type", "refresh_token".to_string()),
+    ]);
+    let fresh: Value = match response {
+        Ok(mut r) => r.body_mut().read_json().unwrap_or_default(),
+        Err(ureq::Error::StatusCode(400 | 401)) => return Auth::Dead,
+        Err(e) => return Auth::Unavailable(e.to_string()),
+    };
+    let Some(access) = fresh["access_token"].as_str().map(str::to_string) else {
+        return Auth::Dead;
+    };
     let expires_in = fresh["expires_in"].as_i64().unwrap_or(3600);
     token["token"] = access.clone().into();
     token["expiry"] = format!("{}.000000Z", iso(now + expires_in)).into();
     let _ = std::fs::write(&path, token.to_string());
-    Ok(access)
+    Auth::Token(access)
 }
 
-fn get(url: &str, query: &[(&str, String)]) -> Result<Value, String> {
-    let mut request = ureq::get(url).header("Authorization", format!("Bearer {}", access_token()?));
+fn access_token(account: Option<&str>) -> Result<String, String> {
+    match auth(account) {
+        Auth::Token(token) => Ok(token),
+        Auth::Dead => Err(RECONNECT.into()),
+        Auth::Unavailable(e) => Err(e),
+    }
+}
+
+fn get_as(account: Option<&str>, url: &str, query: &[(&str, String)]) -> Result<Value, String> {
+    let mut request = ureq::get(url).header(
+        "Authorization",
+        format!("Bearer {}", access_token(account)?),
+    );
     for (key, value) in query {
         request = request.query(*key, value);
     }
@@ -158,8 +143,12 @@ fn get(url: &str, query: &[(&str, String)]) -> Result<Value, String> {
         .map_err(|e| e.to_string())
 }
 
+fn get(url: &str, query: &[(&str, String)]) -> Result<Value, String> {
+    get_as(None, url, query)
+}
+
 fn send(method: &str, url: &str, body: Option<Value>) -> Result<Value, String> {
-    let auth = format!("Bearer {}", access_token()?);
+    let auth = format!("Bearer {}", access_token(None)?);
     let response = match method {
         "POST" => ureq::post(url)
             .header("Authorization", auth)
@@ -186,36 +175,10 @@ fn same_title(a: &Value, title: &str) -> bool {
 
 // ---- calendar --------------------------------------------------------------
 
-pub fn upcoming_events(days: i64) -> String {
-    let now = epoch_now();
-    let query = [
-        ("timeMin", format!("{}Z", iso(now))),
-        ("timeMax", format!("{}Z", iso(now + days * 86_400))),
-        ("maxResults", "50".into()),
-        ("singleEvents", "true".into()),
-        ("orderBy", "startTime".into()),
-    ];
-    match get(CALENDAR, &query) {
-        Err(e) => format!("Calendar unavailable: {e}"),
-        Ok(response) => {
-            let events = items(&response);
-            if events.is_empty() {
-                return format!("No events in the next {days} day(s).");
-            }
-            let mut lines = vec![format!(
-                "{} event(s) in the next {days} day(s):",
-                events.len()
-            )];
-            for event in events.iter().take(LIST_SHOWN) {
-                lines.push(format!(
-                    "  {}: {}",
-                    event_start(event),
-                    event["summary"].as_str().unwrap_or("?")
-                ));
-            }
-            lines.join("\n")
-        }
-    }
+pub struct Event {
+    pub summary: String,
+    // RFC3339 dateTime for timed events, YYYY-MM-DD for all-day ones.
+    pub start: String,
 }
 
 fn event_start(event: &Value) -> String {
@@ -223,8 +186,43 @@ fn event_start(event: &Value) -> String {
     start["dateTime"]
         .as_str()
         .or(start["date"].as_str())
-        .unwrap_or("?")
+        .unwrap_or("")
         .to_string()
+}
+
+pub fn events(days: i64, max: usize, days_back: i64) -> Result<Vec<Event>, String> {
+    let now = epoch_now();
+    let query = [
+        ("timeMin", format!("{}Z", iso(now - days_back * 86_400))),
+        ("timeMax", format!("{}Z", iso(now + days * 86_400))),
+        ("maxResults", max.to_string()),
+        ("singleEvents", "true".into()),
+        ("orderBy", "startTime".into()),
+    ];
+    Ok(items(&get(CALENDAR, &query)?)
+        .iter()
+        .map(|e| Event {
+            summary: e["summary"].as_str().unwrap_or("").to_string(),
+            start: event_start(e),
+        })
+        .collect())
+}
+
+pub fn upcoming_events(days: i64) -> String {
+    match events(days, 50, 0) {
+        Err(e) => format!("Calendar unavailable: {e}"),
+        Ok(events) if events.is_empty() => format!("No events in the next {days} day(s)."),
+        Ok(events) => {
+            let mut lines = vec![format!(
+                "{} event(s) in the next {days} day(s):",
+                events.len()
+            )];
+            for event in events.iter().take(LIST_SHOWN) {
+                lines.push(format!("  {}: {}", event.start, event.summary));
+            }
+            lines.join("\n")
+        }
+    }
 }
 
 fn events_on(date: &str) -> Result<Vec<Value>, String> {
@@ -245,24 +243,33 @@ fn matching_events(events: &[Value], title: &str, date: &str) -> Vec<Value> {
         .collect()
 }
 
-pub fn create_event(title: &str, date: &str, description: &str) -> String {
-    let result = events_on(date).and_then(|existing| {
-        if !matching_events(&existing, title, date).is_empty() {
-            return Ok(false);
-        }
-        let mut body = json!({
-            "summary": title,
-            "start": { "date": date },
-            "end": { "date": add_days(date, 1) },
-        });
-        if !description.is_empty() {
-            body["description"] = description.into();
-        }
-        send("POST", CALENDAR, Some(body)).map(|_| true)
+// Ok(None) when an event with this title already exists that day (deduped, not created).
+pub fn create_event_id(
+    title: &str,
+    date: &str,
+    description: &str,
+) -> Result<Option<String>, String> {
+    if !matching_events(&events_on(date)?, title, date).is_empty() {
+        return Ok(None);
+    }
+    let mut body = json!({
+        "summary": title,
+        "start": { "date": date },
+        "end": { "date": add_days(date, 1) },
     });
-    match result {
-        Ok(true) => format!("Created calendar event {title:?} on {date}."),
-        Ok(false) => format!(
+    if !description.is_empty() {
+        body["description"] = description.into();
+    }
+    let created = send("POST", CALENDAR, Some(body))?;
+    Ok(Some(
+        created["id"].as_str().unwrap_or("created").to_string(),
+    ))
+}
+
+pub fn create_event(title: &str, date: &str, description: &str) -> String {
+    match create_event_id(title, date, description) {
+        Ok(Some(_)) => format!("Created calendar event {title:?} on {date}."),
+        Ok(None) => format!(
             "An event titled {title:?} already exists on {date} — didn't create a duplicate."
         ),
         Err(e) => format!("Calendar unavailable: {e}"),
@@ -293,6 +300,12 @@ pub fn delete_event(title: &str, date: &str) -> String {
 
 // ---- tasks (reminders) -----------------------------------------------------
 
+pub struct Reminder {
+    pub title: String,
+    // YYYY-MM-DD; every due date is stored as T00:00:00.000Z.
+    pub due: String,
+}
+
 fn open_tasks(extra: &[(&str, String)]) -> Result<Vec<Value>, String> {
     let mut query = vec![
         ("showCompleted", "false".to_string()),
@@ -309,31 +322,49 @@ fn due_date(task: &Value) -> &str {
         .unwrap_or("?")
 }
 
-pub fn upcoming_reminders(days: i64) -> String {
+fn to_reminders(mut tasks: Vec<Value>) -> Vec<Reminder> {
+    tasks.sort_by(|a, b| due_date(a).cmp(due_date(b)));
+    tasks
+        .iter()
+        .map(|t| Reminder {
+            title: t["title"].as_str().unwrap_or("(reminder)").to_string(),
+            due: due_date(t).to_string(),
+        })
+        .collect()
+}
+
+// Due from the start of today (UTC) through `days` from now.
+pub fn reminders(days: i64) -> Result<Vec<Reminder>, String> {
     let now = epoch_now();
-    // dueMin floors to the start of today: every due date is stored as T00:00:00.000Z.
     let today = &iso(now)[..10];
     let query = [
         ("dueMin", format!("{today}T00:00:00.000Z")),
         ("dueMax", format!("{}.000Z", iso(now + days * 86_400))),
     ];
-    match open_tasks(&query) {
+    Ok(to_reminders(open_tasks(&query)?))
+}
+
+// Open reminders at or past their due date. dueMax reaches into tomorrow because the
+// Tasks API compares whole days.
+pub fn due_reminders() -> Result<Vec<Reminder>, String> {
+    let tomorrow = add_days(&iso(epoch_now())[..10], 1).unwrap_or_default();
+    Ok(to_reminders(open_tasks(&[(
+        "dueMax",
+        format!("{tomorrow}T00:00:00.000Z"),
+    )])?))
+}
+
+pub fn upcoming_reminders(days: i64) -> String {
+    match reminders(days) {
         Err(e) => format!("Reminders unavailable: {e}"),
-        Ok(mut tasks) => {
-            if tasks.is_empty() {
-                return format!("No reminders due in the next {days} day(s).");
-            }
-            tasks.sort_by(|a, b| due_date(a).cmp(due_date(b)));
+        Ok(list) if list.is_empty() => format!("No reminders due in the next {days} day(s)."),
+        Ok(list) => {
             let mut lines = vec![format!(
                 "{} reminder(s) due in the next {days} day(s):",
-                tasks.len()
+                list.len()
             )];
-            for task in tasks.iter().take(LIST_SHOWN) {
-                lines.push(format!(
-                    "  {}: {}",
-                    due_date(task),
-                    task["title"].as_str().unwrap_or("?")
-                ));
+            for r in list.iter().take(LIST_SHOWN) {
+                lines.push(format!("  {}: {}", r.due, r.title));
             }
             lines.join("\n")
         }
@@ -396,14 +427,16 @@ pub fn complete_reminder(title: &str) -> String {
 // ---- gmail -----------------------------------------------------------------
 
 pub struct Email {
+    pub id: String,
     pub from: String,
     pub subject: String,
     pub date: String,
     pub snippet: String,
 }
 
-fn recent_emails(days: i64, max: usize) -> Result<Vec<Email>, String> {
-    let listed = get(
+pub fn recent_emails(account: Option<&str>, days: i64, max: usize) -> Result<Vec<Email>, String> {
+    let listed = get_as(
+        account,
         GMAIL,
         &[
             ("q", format!("newer_than:{days}d")),
@@ -418,9 +451,10 @@ fn recent_emails(days: i64, max: usize) -> Result<Vec<Email>, String> {
                 .collect()
         })
         .unwrap_or_default();
-    ids.iter()
+    ids.into_iter()
         .map(|id| {
-            let msg = get(
+            let msg = get_as(
+                account,
                 &format!("{GMAIL}/{id}"),
                 &[
                     ("format", "metadata".into()),
@@ -442,13 +476,72 @@ fn recent_emails(days: i64, max: usize) -> Result<Vec<Email>, String> {
                 subject: header("Subject"),
                 date: header("Date"),
                 snippet: msg["snippet"].as_str().unwrap_or("").to_string(),
+                id,
             })
         })
         .collect()
 }
 
+// Full plain-text body of one message (job-alert digests list postings in the body).
+pub fn email_body(account: Option<&str>, id: &str) -> Result<String, String> {
+    let msg = get_as(
+        account,
+        &format!("{GMAIL}/{id}"),
+        &[("format", "full".into())],
+    )?;
+    let mut plain = Vec::new();
+    let mut html = Vec::new();
+    let mut stack = vec![msg["payload"].clone()];
+    while let Some(part) = stack.pop() {
+        if let Some(children) = part["parts"].as_array() {
+            stack.extend(children.iter().rev().cloned());
+        }
+        let Some(data) = part["body"]["data"].as_str() else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&base64url(data)).into_owned();
+        match part["mimeType"].as_str() {
+            Some("text/plain") => plain.push(text),
+            Some("text/html") => html.push(text),
+            _ => {}
+        }
+    }
+    Ok(if plain.is_empty() {
+        html.join("\n")
+    } else {
+        plain.join("\n")
+    })
+}
+
+fn base64url(data: &str) -> Vec<u8> {
+    let value = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'-' | b'+' => Some(62),
+        b'_' | b'/' => Some(63),
+        _ => None,
+    };
+    let sextets: Vec<u8> = data.bytes().filter_map(value).collect();
+    sextets
+        .chunks(4)
+        .flat_map(|c| {
+            let n = c.iter().fold(0u32, |acc, &s| acc << 6 | u32::from(s)) << (6 * (4 - c.len()));
+            let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+            bytes.into_iter().take(c.len().saturating_sub(1))
+        })
+        .collect()
+}
+
+pub fn is_urgent(e: &Email) -> bool {
+    let (subject, snippet) = (e.subject.to_lowercase(), e.snippet.to_lowercase());
+    URGENT_KEYWORDS
+        .iter()
+        .any(|k| subject.contains(k) || snippet.contains(k))
+}
+
 pub fn triage_inbox(days: i64) -> String {
-    match recent_emails(days, 50) {
+    match recent_emails(None, days, 50) {
         Ok(emails) => triage(&emails, days),
         Err(e) => format!("Gmail unavailable: {e}"),
     }
@@ -458,13 +551,7 @@ pub fn triage(emails: &[Email], days: i64) -> String {
     if emails.is_empty() {
         return format!("No emails in the last {days} day(s).");
     }
-    let urgent = |e: &Email| {
-        let (subject, snippet) = (e.subject.to_lowercase(), e.snippet.to_lowercase());
-        URGENT_KEYWORDS
-            .iter()
-            .any(|k| subject.contains(k) || snippet.contains(k))
-    };
-    let flagged = emails.iter().filter(|e| urgent(e)).count();
+    let flagged = emails.iter().filter(|e| is_urgent(e)).count();
     let mut lines = vec![format!(
         "{} email(s) in last {days}d — {flagged} flagged urgent.",
         emails.len()
@@ -476,7 +563,7 @@ pub fn triage(emails: &[Email], days: i64) -> String {
             &e.subject
         };
         let from = if e.from.is_empty() { "?" } else { &e.from };
-        let flag = if urgent(e) { "!" } else { " " };
+        let flag = if is_urgent(e) { "!" } else { " " };
         lines.push(format!("[{flag}] {}  {from}  —  {subject}", e.date));
         if !e.snippet.is_empty() {
             lines.push(format!(
@@ -489,7 +576,7 @@ pub fn triage(emails: &[Email], days: i64) -> String {
 }
 
 pub fn filter_subscriptions(days: i64) -> String {
-    match recent_emails(days, 30) {
+    match recent_emails(None, days, 30) {
         Ok(emails) => subscriptions(&emails),
         Err(e) => format!("Gmail unavailable: {e}"),
     }
@@ -519,19 +606,7 @@ pub fn subscriptions(emails: &[Email]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn date_math_round_trips() {
-        assert_eq!(add_days("2026-11-30", 1).as_deref(), Some("2026-12-01"));
-        assert_eq!(add_days("2028-02-28", 1).as_deref(), Some("2028-02-29"));
-        assert_eq!(add_days("2026-12-31", 1).as_deref(), Some("2027-01-01"));
-        assert_eq!(add_days("not a date", 1), None);
-        assert_eq!(iso(0), "1970-01-01T00:00:00");
-        assert_eq!(
-            iso(days_from_civil(2026, 11, 30) * 86_400 + 3661),
-            "2026-11-30T01:01:01"
-        );
-    }
+    use crate::clock::days_from_civil;
 
     #[test]
     fn token_refreshes_a_minute_before_expiry() {
@@ -556,6 +631,7 @@ mod tests {
     #[test]
     fn triage_flags_urgent_and_spots_subscriptions() {
         let mail = |from: &str, subject: &str, snippet: &str| Email {
+            id: "x".into(),
             from: from.into(),
             subject: subject.into(),
             date: "Mon".into(),
@@ -574,6 +650,13 @@ mod tests {
             "1 subscription-like email(s):\n  news@shop.com  —  Weekly deals"
         );
         assert_eq!(triage(&[], 3), "No emails in the last 3 day(s).");
+    }
+
+    #[test]
+    fn base64url_decodes_gmail_bodies() {
+        assert_eq!(base64url("SGVsbG8sIHdvcmxkIQ"), b"Hello, world!");
+        assert_eq!(base64url("YQ"), b"a");
+        assert_eq!(base64url("-_8"), vec![0xfb, 0xff]);
     }
 
     // Read-only call against the real calendar: cargo test -- --ignored
