@@ -13,37 +13,27 @@ const FTS_TOP_N: usize = 50;
 const VEC_WEIGHT: f64 = 0.7;
 const SNIPPET_CHARS: usize = 150;
 
-// The index and the MiniLM model are maintained by Python Vesper's second-brain jobs,
-// which stay in Python; Rust only reads them.
-fn index_path() -> PathBuf {
-    PathBuf::from(crate::PYTHON_VESPER).join(".claude/data/memory.db")
+// Built and kept current by index.rs; the MiniLM model is copied in from Python Vesper once.
+pub fn index_path() -> PathBuf {
+    crate::data_dir().join("memory.db")
 }
 
-fn model_dir() -> Option<PathBuf> {
-    let snapshots = PathBuf::from(crate::PYTHON_VESPER)
-        .join(".claude/data/fastembed-cache/models--qdrant--all-MiniLM-L6-v2-onnx/snapshots");
-    std::fs::read_dir(snapshots)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| p.join("model.onnx").is_file())
+pub fn model_dir() -> PathBuf {
+    crate::data_dir().join("models").join("minilm")
 }
 
 static EMBEDDER: OnceLock<Option<Mutex<Embedder>>> = OnceLock::new();
 
-fn embed(query: &str) -> Option<Vec<f32>> {
-    let embedder = EMBEDDER.get_or_init(|| {
-        model_dir()
-            .and_then(|dir| Embedder::load(&dir).ok())
-            .map(Mutex::new)
-    });
+pub fn embed(query: &str) -> Option<Vec<f32>> {
+    let embedder = EMBEDDER.get_or_init(|| Embedder::load(&model_dir()).ok().map(Mutex::new));
     embedder.as_ref()?.lock().ok()?.embed(query).ok()
 }
 
 pub fn search_vault(query: &str, top_k: usize) -> String {
     let path = index_path();
     if !path.is_file() {
-        return "Search index not built. Run: py .claude/scripts/memory/memory_index.py".into();
+        return "Search index not built yet; Vesper builds it within 10 minutes of starting."
+            .into();
     }
     match hybrid(&path, query, top_k) {
         Ok(hits) => format_hits(query, &hits),
@@ -57,9 +47,9 @@ struct Hit {
     content: String,
 }
 
-fn hybrid(db: &Path, query: &str, top_k: usize) -> rusqlite::Result<Vec<Hit>> {
+// Registers sqlite-vec for every connection opened afterwards in this process.
+pub fn register_vec() {
     static VEC_EXTENSION: Once = Once::new();
-    // Registers sqlite-vec for every connection opened afterwards in this process.
     VEC_EXTENSION.call_once(|| unsafe {
         type Init = unsafe extern "C" fn(
             *mut rusqlite::ffi::sqlite3,
@@ -69,6 +59,10 @@ fn hybrid(db: &Path, query: &str, top_k: usize) -> rusqlite::Result<Vec<Hit>> {
         let init: Init = std::mem::transmute(sqlite_vec::sqlite3_vec_init as *const ());
         rusqlite::ffi::sqlite3_auto_extension(Some(init));
     });
+}
+
+fn hybrid(db: &Path, query: &str, top_k: usize) -> rusqlite::Result<Vec<Hit>> {
+    register_vec();
     let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
 
     // Without the model (not downloaded, or ONNX failed) search degrades to keyword-only.

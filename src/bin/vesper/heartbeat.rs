@@ -57,6 +57,9 @@ pub const SCHEDULE: &[(&str, u64, Option<&str>)] = &[
     ("reminder_nags", 15, None),
     ("google_auth", 30, None),
     ("university_intake", 30, None),
+    ("memory_index", 10, None),
+    // Before reflection_health, so a fresh start reflects before checking it did.
+    ("memory_reflect", 30, None),
     ("reflection_health", 60, None),
 ];
 
@@ -614,6 +617,15 @@ impl Heartbeat {
                 "reminder_nags" => self.reminder_nags(conf, &clock),
                 "google_auth" => self.google_auth(conf, &clock),
                 "university_intake" => self.university_intake(conf),
+                "memory_index" => {
+                    if let Err(e) = crate::index::run(conf) {
+                        eprintln!("memory index: {e}");
+                    }
+                }
+                // A failure lands in reflect_status.json, which reflection_health reports.
+                "memory_reflect" => {
+                    let _ = crate::reflect::run(conf);
+                }
                 "reflection_health" => self.reflection_health(conf, &clock),
                 _ => {}
             }
@@ -1155,7 +1167,7 @@ impl Heartbeat {
         let Some(vault) = config::vault_dir(conf) else {
             return;
         };
-        let state_path = python_dir().join(".claude/data/gcal_synced.json");
+        let state_path = data_dir().join("gcal_synced.json");
         let mut synced: Value = std::fs::read_to_string(&state_path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
@@ -1297,12 +1309,12 @@ impl Heartbeat {
         }
     }
 
-    // The daily memory reflection stays a Python scheduled task; this only watches its status file.
+    // Watches reflect.rs's status file, so a reflection that keeps failing gets noticed.
     fn reflection_health(&mut self, conf: &Value, clock: &Local) {
         if !enabled(conf, "reflection_health_enabled", true) {
             return;
         }
-        let path = python_dir().join(".claude/data/state/reflect_status.json");
+        let path = crate::reflect::status_path();
         let Some(status) = std::fs::read_to_string(path)
             .ok()
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
@@ -1326,7 +1338,7 @@ impl Heartbeat {
         };
         self.post(
             &format!(
-                "Daily memory reflection isn't working ({reason}). Check the vesper-reflect task."
+                "Daily memory reflection isn't working ({reason}). Vesper retries every 30 minutes."
             ),
             "URGENT",
         );
@@ -1617,21 +1629,8 @@ pub fn open_todos(vault: &Path) -> Vec<String> {
         .collect()
 }
 
-// GITHUB_TOKEN from Python Vesper's .env, where the user already keeps it.
 fn github_token() -> Option<String> {
-    std::env::var("GITHUB_TOKEN")
-        .ok()
-        .filter(|t| !t.is_empty())
-        .or_else(|| {
-            std::fs::read_to_string(python_dir().join(".env"))
-                .ok()?
-                .lines()
-                .find_map(|line| {
-                    let value = line.trim().strip_prefix("GITHUB_TOKEN=")?;
-                    let value = value.trim().trim_matches(['"', '\'']);
-                    (!value.is_empty()).then(|| value.to_string())
-                })
-        })
+    google::env_value("GITHUB_TOKEN")
 }
 
 #[cfg(test)]

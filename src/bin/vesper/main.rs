@@ -14,12 +14,14 @@ mod finance;
 mod github;
 mod google;
 mod heartbeat;
+mod index;
 mod intake;
 mod jobs;
 mod keys;
 mod kokoro;
 mod mcp;
 mod pc;
+mod reflect;
 mod screen;
 mod search;
 mod sense;
@@ -1036,7 +1038,58 @@ fn http() -> &'static ureq::Agent {
     })
 }
 
+// Copies what Rust Vesper still needs out of Python Vesper's folder, once, so that folder can go.
+// Files already in %APPDATA%\Vesper are never overwritten.
+fn adopt_python_data() {
+    let python = Path::new(PYTHON_VESPER);
+    let dir = data_dir();
+    let mut copies: Vec<(PathBuf, PathBuf)> = vec![
+        (python.join(".env"), dir.join(".env")),
+        (
+            python.join(".claude/data/gcal_synced.json"),
+            dir.join("gcal_synced.json"),
+        ),
+        (
+            python.join(".claude/data/state/reflect_status.json"),
+            dir.join("reflect_status.json"),
+        ),
+    ];
+    for entry in std::fs::read_dir(python.join(".claude/data"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with("google_token") {
+            copies.push((entry.path(), dir.join(name)));
+        }
+    }
+    let snapshots =
+        python.join(".claude/data/fastembed-cache/models--qdrant--all-MiniLM-L6-v2-onnx/snapshots");
+    let model = std::fs::read_dir(snapshots)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.join("model.onnx").is_file());
+    for file in model
+        .iter()
+        .flat_map(|m| std::fs::read_dir(m).into_iter().flatten().flatten())
+    {
+        copies.push((file.path(), search::model_dir().join(file.file_name())));
+    }
+    for (from, to) in copies {
+        if from.is_file() && !to.exists() {
+            if let Some(parent) = to.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::copy(&from, &to);
+        }
+    }
+}
+
 fn main() -> eframe::Result {
+    adopt_python_data();
     if std::env::args().any(|a| a == "--mcp") {
         mcp::serve();
         return Ok(());

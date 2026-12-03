@@ -37,11 +37,10 @@ const SUBSCRIPTION_HINTS: &[&str] = &[
 
 // ---- auth ------------------------------------------------------------------
 
-// Python Vesper's google_auth.py keeps google-auth "authorized user" files: google_token.json
-// for the primary account, google_token_<name>.json for extra ones. Reusing them means no
-// second sign-in; the first-time consent flow still lives in Python's settings.
+// google-auth "authorized user" files, as Python Vesper's google_auth.py wrote them (copied in
+// once): google_token.json for the primary account, google_token_<name>.json for extra ones.
 fn token_path(account: Option<&str>) -> PathBuf {
-    let data = PathBuf::from(crate::PYTHON_VESPER).join(".claude/data");
+    let data = crate::data_dir();
     match account {
         None => data.join("google_token.json"),
         Some(name) => data.join(format!("google_token_{name}.json")),
@@ -49,7 +48,7 @@ fn token_path(account: Option<&str>) -> PathBuf {
 }
 
 pub fn accounts() -> Vec<Option<String>> {
-    let data = PathBuf::from(crate::PYTHON_VESPER).join(".claude/data");
+    let data = crate::data_dir();
     let mut out = Vec::new();
     for entry in std::fs::read_dir(data).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -313,13 +312,13 @@ const SCOPES: &[&str] = &[
     "https://www.googleapis.com/auth/tasks",
 ];
 
-fn env_value(key: &str) -> Option<String> {
+// A secret from the environment or %APPDATA%\Vesper\.env (copied once from Python Vesper's).
+pub fn env_value(key: &str) -> Option<String> {
     std::env::var(key)
         .ok()
         .filter(|v| !v.is_empty())
         .or_else(|| {
-            let env =
-                std::fs::read_to_string(PathBuf::from(crate::PYTHON_VESPER).join(".env")).ok()?;
+            let env = std::fs::read_to_string(crate::data_dir().join(".env")).ok()?;
             env.lines().find_map(|line| {
                 let value = line
                     .trim()
@@ -400,10 +399,10 @@ pub fn reconnect(account: Option<&str>) -> Result<String, String> {
         .unwrap_or_default();
     let client_id = env_value("GOOGLE_CLIENT_ID")
         .or_else(|| existing["client_id"].as_str().map(str::to_string))
-        .ok_or("GOOGLE_CLIENT_ID isn't set in Python Vesper's .env")?;
+        .ok_or("GOOGLE_CLIENT_ID isn't set in %APPDATA%\\Vesper\\.env")?;
     let client_secret = env_value("GOOGLE_CLIENT_SECRET")
         .or_else(|| existing["client_secret"].as_str().map(str::to_string))
-        .ok_or("GOOGLE_CLIENT_SECRET isn't set in Python Vesper's .env")?;
+        .ok_or("GOOGLE_CLIENT_SECRET isn't set in %APPDATA%\\Vesper\\.env")?;
     // Random per attempt: a local page racing to the loopback port can't inject its own code.
     let state = format!(
         "{:x}{:x}",
