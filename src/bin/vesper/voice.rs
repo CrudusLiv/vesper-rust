@@ -24,6 +24,13 @@ pub enum VoiceEvent {
     Error(String),
 }
 
+// Peak of the latest mic chunk while push-to-talk is held, as f32 bits.
+static LEVEL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn level() -> f32 {
+    f32::from_bits(LEVEL.load(Ordering::Relaxed))
+}
+
 pub fn spawn(model: PathBuf, wake: impl Fn() + Send + 'static) -> Receiver<VoiceEvent> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -56,7 +63,11 @@ fn run(model: &Path, send: &dyn Fn(VoiceEvent)) -> Result<(), String> {
         let stream = mic
             .build_input_stream(
                 config.config(),
-                move |data: &[f32], _: &_| sink.lock().unwrap().extend_from_slice(data),
+                move |data: &[f32], _: &_| {
+                    let peak = data.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                    LEVEL.store(peak.to_bits(), Ordering::Relaxed);
+                    sink.lock().unwrap().extend_from_slice(data);
+                },
                 |_| {},
                 None,
             )

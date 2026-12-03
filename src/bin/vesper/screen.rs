@@ -52,6 +52,9 @@ pub fn spawn(conf: &Value, out: impl Fn(ScreenOut) + Send + 'static) {
         let mut shots: Vec<Vec<u8>> = Vec::new();
         let mut last = String::new();
         for vk in presses {
+            if crate::config::paused() {
+                continue;
+            }
             let pressed = Some(vk);
             if pressed == capture {
                 match screenshot_png() {
@@ -145,14 +148,16 @@ pub fn screenshot_png() -> Result<Vec<u8>, String> {
         px.swap(0, 2);
         px[3] = 255;
     }
+    rgba_png(w as u32, h as u32, &pixels)
+}
+
+pub fn rgba_png(w: u32, h: u32, pixels: &[u8]) -> Result<Vec<u8>, String> {
     let mut png = Vec::new();
-    let mut encoder = png::Encoder::new(&mut png, w as u32, h as u32);
+    let mut encoder = png::Encoder::new(&mut png, w, h);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-    writer
-        .write_image_data(&pixels)
-        .map_err(|e| e.to_string())?;
+    writer.write_image_data(pixels).map_err(|e| e.to_string())?;
     writer.finish().map_err(|e| e.to_string())?;
     Ok(png)
 }

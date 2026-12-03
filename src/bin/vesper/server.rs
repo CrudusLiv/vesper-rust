@@ -163,6 +163,17 @@ fn handle(stream: TcpStream, shared: &Shared) {
             index(&shared.token).into_bytes(),
         );
     }
+    if request.path == "/cmd/icon" {
+        let target = request
+            .query
+            .get("target")
+            .map(String::as_str)
+            .unwrap_or("");
+        return match crate::apps::icon_png(target) {
+            Some(png) => respond(stream, 200, "image/png", png),
+            None => respond_json(stream, 404, json!({"error": "icon not found"})),
+        };
+    }
     if let Some(rel) = request.path.strip_prefix("/static/") {
         return match static_file(rel) {
             Some((bytes, kind)) => respond(stream, 200, kind, bytes),
@@ -491,11 +502,8 @@ fn route(request: &Request, shared: &Shared) -> (u16, Value) {
             }
         }
         ("GET", "/cmd/pc-control/apps") => {
-            // ponytail: lists the configured apps; Python also scanned Start Menu shortcuts for suggestions.
-            let apps: Vec<Value> = conf["pc_control_apps"]
-                .as_object()
-                .into_iter()
-                .flatten()
+            let apps: Vec<Value> = crate::apps::discover()
+                .iter()
                 .map(|(name, target)| json!({"name": name, "target": target}))
                 .collect();
             (200, json!({ "apps": apps }))
@@ -695,10 +703,8 @@ fn weather(city: &str) -> (u16, Value) {
         );
     }
     let url = format!("https://wttr.in/{}?format=j1", city.replace(' ', "+"));
-    let data: Result<Value, String> = ureq::get(&url)
-        .config()
-        .timeout_global(Some(Duration::from_secs(8)))
-        .build()
+    let data: Result<Value, String> = crate::http()
+        .get(&url)
         .call()
         .map_err(|e| e.to_string())
         .and_then(|mut r| r.body_mut().read_json().map_err(|e| e.to_string()));
@@ -721,24 +727,31 @@ fn weather(city: &str) -> (u16, Value) {
     }
 }
 
+// Python's heartbeat.status_snapshot(): every scheduled task with its cadence and last run.
 fn heartbeat_status() -> Value {
-    let state = std::fs::read_to_string(crate::data_dir().join("heartbeat_state.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+    let conf = config::load();
+    let runs = heartbeat::LAST_RUN
+        .lock()
+        .map(|r| r.clone())
         .unwrap_or_default();
-    let tasks: Vec<Value> = [
-        ("morning_briefing", "briefing_date"),
-        ("evening_wrap", "wrap_date"),
-        ("git_todo_summary", "git_todo_date"),
-        ("build_watch", "build_watch_date"),
-        ("vault_daily_rollup", "vault_rollup_date"),
-    ]
-    .into_iter()
-    .map(|(name, key)| {
-        json!({"name": name, "enabled": true, "cadence_label": "daily", "last_run": state[key], "due_in_seconds": null})
-    })
-    .collect();
-    json!({"busy": heartbeat::BUSY.load(std::sync::atomic::Ordering::Relaxed), "busy_proc": null, "tasks": tasks})
+    let now = clock::epoch_now();
+    let tasks: Vec<Value> = heartbeat::SCHEDULE
+        .iter()
+        .map(|&(name, default_min, key)| {
+            let minutes = key.and_then(|k| conf[k].as_u64()).unwrap_or(default_min) as i64;
+            let last = runs.get(name).copied();
+            json!({
+                "name": name,
+                "enabled": true,
+                "interval_minutes": minutes,
+                "cadence_label": format!("every {minutes}m"),
+                "last_run": last.map(|t| format!("{}Z", clock::iso(t))),
+                "due_in_seconds": last.map_or(0, |t| (t + minutes * 60 - now).max(0)),
+            })
+        })
+        .collect();
+    let proc = heartbeat::BUSY_PROC.lock().ok().and_then(|p| p.clone());
+    json!({"busy": heartbeat::BUSY.load(std::sync::atomic::Ordering::Relaxed), "busy_proc": proc, "tasks": tasks})
 }
 
 fn read_jsonl(path: &Path) -> Vec<Value> {

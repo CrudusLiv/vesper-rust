@@ -13,7 +13,8 @@ use windows::Win32::Media::Audio::{
     MMDeviceEnumerator, eConsole, eRender,
 };
 use windows::Win32::Media::Speech::{
-    ISpVoice, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK, SpVoice,
+    ISpVoice, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK, SPRS_IS_SPEAKING, SPVOICESTATUS,
+    SpVoice,
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
@@ -166,6 +167,9 @@ pub fn spawn(conf: &Value) -> Result<Sender<Say>, String> {
             let first = match rx.recv_timeout(Duration::from_millis(150)) {
                 Ok(say) => say,
                 Err(RecvTimeoutError::Timeout) => {
+                    if let Engine::Sapi(voice) = &engine {
+                        SPEAKING.store(sapi_speaking(voice), Ordering::Relaxed);
+                    }
                     if !SPEAKING.load(Ordering::Relaxed) {
                         restore_all();
                     }
@@ -217,9 +221,16 @@ fn speak(engine: &mut Engine, text: &str) {
                 (SPF_ASYNC.0 | SPF_IS_NOT_XML.0) as u32,
                 None,
             );
+            SPEAKING.store(true, Ordering::Relaxed);
         },
         Engine::Silent => {}
     }
+}
+
+fn sapi_speaking(voice: &ISpVoice) -> bool {
+    let mut status = SPVOICESTATUS::default();
+    unsafe { voice.GetStatus(&mut status, std::ptr::null_mut()) }.is_ok()
+        && status.dwRunningState & SPRS_IS_SPEAKING.0 as u32 != 0
 }
 
 fn stop(engine: &Engine) {

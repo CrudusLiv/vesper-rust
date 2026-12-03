@@ -24,8 +24,8 @@ const SKIP_EXES: &[&str] = &[
 // Chrome Incognito doesn't mark its title; add chrome.exe to SKIP_EXES if that matters.
 const PRIVATE_MARKERS: &[&str] = &["inprivate", "private browsing"];
 
-#[derive(Debug, PartialEq)]
-enum Event {
+#[derive(Debug, PartialEq, Clone)]
+pub enum Event {
     Focus {
         exe: Option<String>,
         title: Option<String>,
@@ -183,13 +183,14 @@ fn insert(db: &Connection, e: &Event) -> rusqlite::Result<()> {
 }
 
 // Runs on its own thread; String because Box<dyn Error> can't cross threads.
-pub fn run() -> Result<(), String> {
+pub fn run(on_event: impl Fn(&Event)) -> Result<(), String> {
     let db = open_db().map_err(|e| e.to_string())?;
     let mut tracker = Tracker::default();
     loop {
         let (now, last_input) = ticks();
         for event in tracker.step(foreground(), now, last_input) {
             insert(&db, &event).map_err(|e| e.to_string())?;
+            on_event(&event);
         }
         std::thread::sleep(Duration::from_secs(1));
     }

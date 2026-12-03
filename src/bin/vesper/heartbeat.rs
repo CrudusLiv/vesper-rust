@@ -28,6 +28,10 @@ const PYTHON_VESPER_UI: &str = "127.0.0.1:7070";
 
 // While a silence_when_running app (a game) is open, proactive speech is held.
 pub static BUSY: AtomicBool = AtomicBool::new(false);
+// The app holding Vesper quiet, and each scheduled task's last run (UTC epoch), for the UI.
+pub static BUSY_PROC: Mutex<Option<String>> = Mutex::new(None);
+pub static LAST_RUN: Mutex<std::collections::BTreeMap<&'static str, i64>> =
+    Mutex::new(std::collections::BTreeMap::new());
 
 pub enum Out {
     Speak(String),
@@ -35,7 +39,7 @@ pub enum Out {
 }
 
 // (name, default interval minutes, config key overriding the interval) — Python's _SCHEDULE.
-const SCHEDULE: &[(&str, u64, Option<&str>)] = &[
+pub const SCHEDULE: &[(&str, u64, Option<&str>)] = &[
     ("job_alerts", 30, None),
     ("morning_briefing", 30, None),
     ("evening_wrap", 30, None),
@@ -575,6 +579,9 @@ impl Heartbeat {
             }
             // Recorded before running: a failing check waits out its interval, not every poll.
             self.last_run.insert(name, Instant::now());
+            if let Ok(mut runs) = LAST_RUN.lock() {
+                runs.insert(name, crate::clock::epoch_now());
+            }
             let clock = Local::now();
             match name {
                 "job_alerts" => crate::jobs::scan(conf),
@@ -619,11 +626,17 @@ impl Heartbeat {
         match (hits.first(), &self.busy_proc) {
             (Some(hit), _) => {
                 self.busy_proc = Some((*hit).clone());
+                if let Ok(mut busy) = BUSY_PROC.lock() {
+                    *busy = Some((*hit).clone());
+                }
                 BUSY.store(true, Ordering::Relaxed);
             }
             (None, Some(proc)) => {
                 let proc = proc.clone();
                 self.busy_proc = None;
+                if let Ok(mut busy) = BUSY_PROC.lock() {
+                    *busy = None;
+                }
                 BUSY.store(false, Ordering::Relaxed);
                 let unread = count_unread();
                 if unread > 0 && !is_quiet(conf, Local::now().minutes_of_day()) {
@@ -1524,7 +1537,7 @@ pub fn append_daily_block(vault: &Path, day: &str, hhmm: &str, label: &str, cont
     let sep = if created { "\n" } else { "\n\n" };
     if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(&path) {
         use std::io::Write;
-        let _ = write!(file, "{sep}## [{hhmm}] {label}\n\n{content}\n");
+        let _ = file.write_all(format!("{sep}## [{hhmm}] {label}\n\n{content}\n").as_bytes());
     }
 }
 

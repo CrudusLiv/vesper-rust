@@ -98,7 +98,7 @@ pub fn auth(account: Option<&str>) -> Auth {
         .as_str()
         .unwrap_or("https://oauth2.googleapis.com/token")
         .to_string();
-    let response = ureq::post(&token_uri).send_form([
+    let response = crate::http().post(&token_uri).send_form([
         ("client_id", field("client_id")),
         ("client_secret", field("client_secret")),
         ("refresh_token", field("refresh_token")),
@@ -128,7 +128,7 @@ fn access_token(account: Option<&str>) -> Result<String, String> {
 }
 
 fn get_as(account: Option<&str>, url: &str, query: &[(&str, String)]) -> Result<Value, String> {
-    let mut request = ureq::get(url).header(
+    let mut request = crate::http().get(url).header(
         "Authorization",
         format!("Bearer {}", access_token(account)?),
     );
@@ -150,13 +150,18 @@ fn get(url: &str, query: &[(&str, String)]) -> Result<Value, String> {
 fn send(method: &str, url: &str, body: Option<Value>) -> Result<Value, String> {
     let auth = format!("Bearer {}", access_token(None)?);
     let response = match method {
-        "POST" => ureq::post(url)
+        "POST" => crate::http()
+            .post(url)
             .header("Authorization", auth)
             .send_json(body.unwrap_or_default()),
-        "PATCH" => ureq::patch(url)
+        "PATCH" => crate::http()
+            .patch(url)
             .header("Authorization", auth)
             .send_json(body.unwrap_or_default()),
-        _ => ureq::delete(url).header("Authorization", auth).call(),
+        _ => crate::http()
+            .delete(url)
+            .header("Authorization", auth)
+            .call(),
     };
     let mut response = response.map_err(|e| e.to_string())?;
     Ok(response.body_mut().read_json().unwrap_or_default())
@@ -419,10 +424,7 @@ pub fn reconnect(account: Option<&str>) -> Result<String, String> {
         percent_encode(&SCOPES.join(" ")),
         state
     );
-    std::process::Command::new("explorer")
-        .arg(&url)
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    crate::open_url(&url)?;
 
     // Abandoning the consent page must not leave this thread waiting forever.
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -467,7 +469,8 @@ pub fn reconnect(account: Option<&str>) -> Result<String, String> {
         }
     };
 
-    let token: Value = ureq::post("https://oauth2.googleapis.com/token")
+    let token: Value = crate::http()
+        .post("https://oauth2.googleapis.com/token")
         .send_form([
             ("code", code),
             ("client_id", client_id.clone()),

@@ -15,6 +15,8 @@ pub enum BrainEvent {
     // A new assistant message (e.g. the reply after a tool call) starts.
     NewMessage,
     Delta(String),
+    // A tool call starts (its name, e.g. mcp__vesper__read_note).
+    Tool(String),
     Done(Usage),
     Error(String),
 }
@@ -35,6 +37,9 @@ pub fn parse_line(line: &str) -> Option<BrainEvent> {
             let event = &v["event"];
             match event["type"].as_str()? {
                 "message_start" => Some(BrainEvent::NewMessage),
+                "content_block_start" if event["content_block"]["type"] == "tool_use" => Some(
+                    BrainEvent::Tool(event["content_block"]["name"].as_str()?.to_string()),
+                ),
                 "content_block_delta" if event["delta"]["type"] == "text_delta" => Some(
                     BrainEvent::Delta(event["delta"]["text"].as_str()?.to_string()),
                 ),
@@ -65,7 +70,7 @@ pub fn parse_line(line: &str) -> Option<BrainEvent> {
 
 pub struct Brain {
     stdin: ChildStdin,
-    _child: Child,
+    child: Child,
 }
 
 impl Brain {
@@ -73,12 +78,17 @@ impl Brain {
         system: &str,
         mcp_config: &str,
         cwd: &Path,
+        model: Option<&str>,
         wake: impl Fn() + Send + 'static,
     ) -> io::Result<(Brain, Receiver<BrainEvent>)> {
         // A file, not an argument: with memory context the prompt can near Windows' 32k command-line cap.
         let system_file = cwd.join("system.md");
         std::fs::write(&system_file, system)?;
-        let mut child = Command::new("claude")
+        let mut command = Command::new("claude");
+        if let Some(model) = model {
+            command.args(["--model", model]);
+        }
+        let mut child = command
             .args(["-p", "--verbose", "--include-partial-messages"])
             .args([
                 "--input-format",
@@ -118,13 +128,7 @@ impl Brain {
             let _ = tx.send(BrainEvent::Error(EXITED.into()));
             wake();
         });
-        Ok((
-            Brain {
-                stdin,
-                _child: child,
-            },
-            rx,
-        ))
+        Ok((Brain { stdin, child }, rx))
     }
 
     pub fn send(&mut self, text: &str) -> io::Result<()> {
@@ -134,6 +138,13 @@ impl Brain {
         });
         writeln!(self.stdin, "{msg}")?;
         self.stdin.flush()
+    }
+}
+
+// A brain is never left running behind its owner (a restart, or a finished ambient look).
+impl Drop for Brain {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
     }
 }
 
@@ -228,6 +239,15 @@ pub fn one_shot(system: &str, prompt: &str, model: &str) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_calls_surface_by_name() {
+        let line = r#"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"mcp__vesper__read_note","input":{}}}}"#;
+        assert_eq!(
+            parse_line(line),
+            Some(BrainEvent::Tool("mcp__vesper__read_note".into()))
+        );
+    }
 
     #[test]
     fn parse_line_maps_cli_stream_json() {

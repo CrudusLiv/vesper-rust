@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent;
+mod apps;
 mod brain;
 mod capsule;
 mod chatterbox;
@@ -87,6 +89,9 @@ struct App {
     brain_restarts: u32,
     screen_events: Receiver<screen::ScreenOut>,
     capsule: Option<capsule::Capsule>,
+    unprompted: Vec<String>,
+    queued: VecDeque<String>,
+    tool_running: Option<String>,
     server: Option<server::Server>,
     // orb.html in WebView2, filling the window; None falls back to the plain egui chat.
     webview: Option<wry::WebView>,
@@ -186,15 +191,7 @@ impl App {
         })
         .unwrap_or(0);
 
-        let me = std::env::current_exe().unwrap_or_else(|_| "vesper.exe".into());
-        let mcp = json!({ "mcpServers": {
-            "vesper": {
-                "command": me,
-                "args": ["--mcp"],
-                "env": { "VESPER_APPROVE_PORT": approve_port.to_string() },
-            },
-        }});
-        let mcp = mcp.to_string();
+        let mcp = mcp_config(approve_port, false);
         let brain = start_brain(&mcp, &cc.egui_ctx)
             .map_err(|e| log.push((Who::System, format!("couldn't start claude: {e}"))))
             .ok();
@@ -239,9 +236,20 @@ impl App {
             ctx.request_repaint();
         });
 
-        let sense = thread::spawn(sense::run);
+        let (sense_tx, sense_events) = mpsc::channel();
+        let sense = thread::spawn(move || {
+            sense::run(move |event| {
+                let _ = sense_tx.send(event.clone());
+            })
+        });
 
         let (heartbeat_tx, heartbeat) = mpsc::channel();
+        let agent_tx = heartbeat_tx.clone();
+        let agent_ctx = cc.egui_ctx.clone();
+        agent::spawn(sense_events, mcp_config(approve_port, true), move |out| {
+            let _ = agent_tx.send(out);
+            agent_ctx.request_repaint();
+        });
         let conversation = Arc::new(Mutex::new(Vec::new()));
         let ctx = cc.egui_ctx.clone();
         let checks_tx = heartbeat_tx.clone();
@@ -287,6 +295,9 @@ impl App {
 
         App {
             capsule,
+            unprompted: Vec::new(),
+            queued: VecDeque::new(),
+            tool_running: None,
             server,
             webview,
             webview_size: egui::Vec2::ZERO,
@@ -337,6 +348,13 @@ impl App {
             if !pause {
                 self.say(Say::Text(reply.into()));
             }
+            return;
+        }
+        if config::paused() {
+            self.show(
+                Who::System,
+                "Paused. Say \"resume duties\" or use the tray to bring Vesper back.".into(),
+            );
             return;
         }
         self.remember_turn("user", &text);
@@ -395,7 +413,23 @@ impl App {
         let busy = heartbeat::BUSY.load(std::sync::atomic::Ordering::Relaxed);
         if busy != self.shown_busy {
             self.shown_busy = busy;
-            self.post(json!({"type": "busy_state", "busy": busy, "proc": null}));
+            let proc = heartbeat::BUSY_PROC.lock().ok().and_then(|p| p.clone());
+            self.post(json!({"type": "busy_state", "busy": busy, "proc": proc}));
+        }
+        if self.listening {
+            self.post(json!({"type": "amplitude", "value": voice::level()}));
+        }
+        if !self.thinking
+            && let Some(text) = self.queued.pop_front()
+        {
+            self.input = text;
+            self.send();
+        }
+    }
+
+    fn tool_done(&mut self) {
+        if let Some(name) = self.tool_running.take() {
+            self.post(json!({"type": "tool", "name": name, "status": "done"}));
         }
     }
 
@@ -448,9 +482,16 @@ impl App {
     }
 
     fn ask(&mut self, text: &str) {
+        // The chat brain didn't hear what Vesper said on her own, so "yes, do it" needs the context.
+        let text = if self.unprompted.is_empty() {
+            text.to_string()
+        } else {
+            let said = std::mem::take(&mut self.unprompted).join("\n");
+            format!("(Since the last message you said this on your own:\n{said})\n\n{text}")
+        };
         let sent = match &mut self.brain {
             Some((brain, _)) => brain
-                .send(text)
+                .send(&text)
                 .map_err(|e| format!("brain unavailable: {e}")),
             None => Err("brain not running".into()),
         };
@@ -518,7 +559,16 @@ impl eframe::App for App {
             .collect();
         for event in replies {
             match event {
-                BrainEvent::NewMessage => self.close_reply(),
+                BrainEvent::NewMessage => {
+                    self.tool_done();
+                    self.close_reply();
+                }
+                BrainEvent::Tool(name) => {
+                    self.tool_done();
+                    let name = name.trim_start_matches("mcp__vesper__").to_string();
+                    self.post(json!({"type": "tool", "name": name, "status": "start"}));
+                    self.tool_running = Some(name);
+                }
                 BrainEvent::Delta(text) => {
                     match self.log.last_mut() {
                         Some((Who::Vesper, open)) if self.reply_open => open.push_str(&text),
@@ -534,6 +584,7 @@ impl eframe::App for App {
                     }
                 }
                 BrainEvent::Done(usage) => {
+                    self.tool_done();
                     if let Some((Who::Vesper, reply)) = self.log.last() {
                         self.remember_turn("assistant", &reply.clone());
                     }
@@ -549,6 +600,7 @@ impl eframe::App for App {
                     }));
                 }
                 BrainEvent::Error(e) => {
+                    self.tool_done();
                     self.close_reply();
                     self.thinking = false;
                     // Python's supervisor: a dead brain process is restarted, not left for dead.
@@ -581,6 +633,7 @@ impl eframe::App for App {
         for out in proactive {
             match out {
                 heartbeat::Out::Speak(text) => {
+                    self.unprompted.push(text.clone());
                     self.say(Say::Text(text.clone()));
                     self.show(Who::Vesper, text);
                 }
@@ -625,10 +678,8 @@ impl eframe::App for App {
         let commands: Vec<server::Cmd> = self.commands.try_iter().collect();
         for command in commands {
             match command {
-                server::Cmd::Input(text) if self.thinking => self.show(
-                    Who::System,
-                    format!("Still on the last one — send \"{text}\" again in a moment."),
-                ),
+                // Answered in order once the current reply is done.
+                server::Cmd::Input(text) if self.thinking => self.queued.push_back(text),
                 server::Cmd::Input(text) => {
                     self.input = text;
                     self.send();
@@ -783,7 +834,7 @@ fn open_webview(cc: &eframe::CreationContext<'_>, port: u16) -> wry::Result<wry:
         // Job links and the like open in the real browser, not a bare WebView2 window.
         .with_new_window_req_handler(|url, _| {
             if url.starts_with("https://") {
-                let _ = std::process::Command::new("explorer").arg(&url).spawn();
+                let _ = open_url(&url);
             }
             wry::NewWindowResponse::Deny
         })
@@ -832,14 +883,30 @@ fn persona(dir: &Path) -> String {
 }
 
 // --system-prompt replaces Claude Code's default prompt, which is what normally supplies the date.
+// The --mcp tool server for a brain; the ambient agent's asks before anything outside AGENT_SAFE.
+fn mcp_config(approve_port: u16, agent: bool) -> String {
+    let me = std::env::current_exe().unwrap_or_else(|_| "vesper.exe".into());
+    let mut env = json!({ "VESPER_APPROVE_PORT": approve_port.to_string() });
+    if agent {
+        env[mcp::AGENT_ENV] = "1".into();
+    }
+    json!({ "mcpServers": { "vesper": { "command": me, "args": ["--mcp"], "env": env } } })
+        .to_string()
+}
+
 fn start_brain(mcp: &str, ctx: &egui::Context) -> std::io::Result<(Brain, Receiver<BrainEvent>)> {
     let dir = data_dir();
     let brain_dir = dir.join("brain");
     std::fs::create_dir_all(&brain_dir)?;
     let ctx = ctx.clone();
-    Brain::spawn(&system_prompt(&dir), mcp, &brain_dir, move || {
-        ctx.request_repaint()
-    })
+    let model = config::load()["brain_model"].as_str().map(str::to_string);
+    Brain::spawn(
+        &system_prompt(&dir),
+        mcp,
+        &brain_dir,
+        model.as_deref(),
+        move || ctx.request_repaint(),
+    )
 }
 
 // Python Vesper's boot checks: things that silently break features, reported once at startup.
@@ -912,10 +979,48 @@ fn utc_now() -> String {
     )
 }
 
+// One write per line: both apps append to the same files, and appends of a single write don't interleave.
 fn append_line(path: &Path, entry: &Value) {
     if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(path) {
-        let _ = writeln!(file, "{entry}");
+        let _ = file.write_all(format!("{entry}\n").as_bytes());
     }
+}
+
+// In the default browser. Not `explorer <url>`: Explorer misreads long URLs full of & and %
+// (Google's sign-in link) and opens a folder instead.
+fn open_url(url: &str) -> Result<(), String> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let code = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &windows::core::HSTRING::from(url),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    // ShellExecute reports success as any value above 32.
+    if code.0 as isize > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "couldn't open the browser (code {})",
+            code.0 as isize
+        ))
+    }
+}
+
+// Every HTTP call shares this agent, so a hung server can't stall a thread forever.
+fn http() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build();
+        ureq::Agent::new_with_config(config)
+    })
 }
 
 fn main() -> eframe::Result {

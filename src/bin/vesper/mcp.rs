@@ -9,6 +9,7 @@ use crate::{config, tools};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
 const APPROVE_PORT_ENV: &str = "VESPER_APPROVE_PORT";
+pub const AGENT_ENV: &str = "VESPER_AGENT";
 
 // `vesper.exe --mcp`: claude starts this as a child and speaks JSON-RPC over stdin/stdout.
 pub fn serve() {
@@ -18,6 +19,7 @@ pub fn serve() {
         let conf = config::load();
         let t = unsafe { GetLocalTime() };
         let ctx = tools::Ctx {
+            agent: std::env::var_os(AGENT_ENV).is_some(),
             vault: config::vault_dir(&conf),
             conf,
             now: Stamp {
@@ -28,7 +30,13 @@ pub fn serve() {
                 minute: t.wMinute,
             },
         };
-        let result = tools::call(name, args, &ctx, &approve);
+        let result = if ctx.agent {
+            crate::agent::logged(name, args, ctx.vault.as_deref(), || {
+                tools::call(name, args, &ctx, &approve)
+            })
+        } else {
+            tools::call(name, args, &ctx, &approve)
+        };
         crate::audit(name, &result);
         result
     };

@@ -13,6 +13,8 @@ const NO_VAULT_NOTES: &str = "No vault configured — set vault_path in settings
 pub type Approve<'a> = &'a dyn Fn(&str, &Value) -> Result<(), String>;
 
 pub struct Ctx {
+    // Set for the ambient agent: anything outside AGENT_SAFE asks first, even if config doesn't gate it.
+    pub agent: bool,
     pub conf: Value,
     pub vault: Option<PathBuf>,
     pub now: Stamp,
@@ -53,6 +55,11 @@ const SPECS: &[Spec] = &[
         name: "write_draft",
         description: "Write (create or overwrite) a draft under drafts/active/ for later review. Does NOT require confirmation — nothing is sent or finalized.",
         args: &[("name", "string", true), ("text", "string", true)],
+    },
+    Spec {
+        name: "undo_last_action",
+        description: "Undo the most recent thing Vesper did on her own, unasked (a draft or scratch write, or a reminder she created). Use when the user says 'undo that' about something you did in the background.",
+        args: &[],
     },
     Spec {
         name: "write_scratch",
@@ -210,6 +217,26 @@ fn text<'a>(args: &'a Value, key: &str) -> &'a str {
     args[key].as_str().unwrap_or("")
 }
 
+// What the ambient agent may do unasked: reading, opening things, drafts and reminders.
+pub const AGENT_SAFE: &[&str] = &[
+    "search_vault",
+    "read_note",
+    "write_draft",
+    "write_scratch",
+    "media_control",
+    "set_volume",
+    "launch_app",
+    "list_windows",
+    "focus_window",
+    "upcoming_events",
+    "upcoming_reminders",
+    "create_reminder",
+    "triage_inbox",
+    "filter_subscriptions",
+    "find_files",
+    "search_files",
+];
+
 pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<String, String> {
     let spec = SPECS
         .iter()
@@ -225,9 +252,10 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<Str
             return Err(format!("missing argument: {arg}"));
         }
     }
-    let gated = ctx.conf["requires_confirmation"]
-        .as_array()
-        .is_some_and(|names| names.iter().any(|n| n == name));
+    let gated = (ctx.agent && !AGENT_SAFE.contains(&name))
+        || ctx.conf["requires_confirmation"]
+            .as_array()
+            .is_some_and(|names| names.iter().any(|n| n == name));
     if gated {
         approve(name, args)?;
     }
@@ -256,6 +284,7 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<Str
                 text(args, "text"),
             )
         }),
+        "undo_last_action" => Ok(crate::agent::undo_last(ctx.vault.as_deref())),
         "write_scratch" => in_vault(NO_VAULT_NOTES, &|v| {
             vault::write_workspace(
                 v,
@@ -337,7 +366,8 @@ fn remember(vault: &Path, key: &str, value: &str) -> Result<String, String> {
         .create(true)
         .open(vault.join("MEMORY.md"))
         .map_err(|e| e.to_string())?;
-    write!(file, "\n- {key}: {value}").map_err(|e| e.to_string())?;
+    file.write_all(format!("\n- {key}: {value}").as_bytes())
+        .map_err(|e| e.to_string())?;
     Ok(format!("Remembered: {key}: {value}"))
 }
 
@@ -364,6 +394,7 @@ mod tests {
 
     fn ctx(vault: Option<PathBuf>) -> Ctx {
         Ctx {
+            agent: false,
             conf: json!({"requires_confirmation": ["remember_fact", "forget_fact"]}),
             vault,
             now: Stamp {
@@ -374,6 +405,28 @@ mod tests {
                 minute: 0,
             },
         }
+    }
+
+    #[test]
+    fn agent_asks_before_anything_outside_the_safe_list() {
+        let mut c = ctx(None);
+        c.agent = true;
+        let deny = |_: &str, _: &Value| Err("denied".to_string());
+        let money = json!({"amount": 5, "category": "food"});
+        assert_eq!(call("log_expense", &money, &c, &deny), Err("denied".into()));
+        assert_eq!(
+            call("complete_deadline", &json!({"query": "x"}), &c, &deny),
+            Err("denied".into())
+        );
+        assert_ne!(
+            call("list_windows", &json!({}), &c, &deny),
+            Err("denied".into())
+        );
+        assert!(
+            AGENT_SAFE
+                .iter()
+                .all(|s| SPECS.iter().any(|spec| spec.name == *s))
+        );
     }
 
     #[test]
