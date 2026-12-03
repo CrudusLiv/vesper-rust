@@ -9,7 +9,7 @@ const CALENDAR: &str = "https://www.googleapis.com/calendar/v3/calendars/primary
 const TASKS: &str = "https://tasks.googleapis.com/tasks/v1/lists/@default/tasks";
 const GMAIL: &str = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
 const LIST_SHOWN: usize = 10;
-const RECONNECT: &str = "Google isn't connected — reconnect it in Python Vesper's settings";
+const RECONNECT: &str = "Google isn't connected — reconnect it in Vesper's Calendar tab";
 
 // Python Vesper's voice/tools/email.py keyword lists.
 pub const URGENT_KEYWORDS: &[&str] = &[

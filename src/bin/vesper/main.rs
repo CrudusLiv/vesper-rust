@@ -90,6 +90,7 @@ struct App {
     screen_events: Receiver<screen::ScreenOut>,
     capsule: Option<capsule::Capsule>,
     unprompted: Vec<String>,
+    facts: Sender<String>,
     queued: VecDeque<String>,
     tool_running: Option<String>,
     server: Option<server::Server>,
@@ -246,10 +247,16 @@ impl App {
         let (heartbeat_tx, heartbeat) = mpsc::channel();
         let agent_tx = heartbeat_tx.clone();
         let agent_ctx = cc.egui_ctx.clone();
-        agent::spawn(sense_events, mcp_config(approve_port, true), move |out| {
-            let _ = agent_tx.send(out);
-            agent_ctx.request_repaint();
-        });
+        let (facts, agent_facts) = mpsc::channel();
+        agent::spawn(
+            sense_events,
+            agent_facts,
+            mcp_config(approve_port, true),
+            move |out| {
+                let _ = agent_tx.send(out);
+                agent_ctx.request_repaint();
+            },
+        );
         let conversation = Arc::new(Mutex::new(Vec::new()));
         let ctx = cc.egui_ctx.clone();
         let checks_tx = heartbeat_tx.clone();
@@ -296,6 +303,7 @@ impl App {
         App {
             capsule,
             unprompted: Vec::new(),
+            facts,
             queued: VecDeque::new(),
             tool_running: None,
             server,
@@ -636,6 +644,11 @@ impl eframe::App for App {
                     self.unprompted.push(text.clone());
                     self.say(Say::Text(text.clone()));
                     self.show(Who::Vesper, text);
+                }
+                heartbeat::Out::Fact(text) => {
+                    self.show(Who::System, text.clone());
+                    self.post(json!({"type": "notice"}));
+                    let _ = self.facts.send(text);
                 }
                 heartbeat::Out::Notice(text) => {
                     self.show(Who::System, text);

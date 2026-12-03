@@ -36,6 +36,8 @@ pub static LAST_RUN: Mutex<std::collections::BTreeMap<&'static str, i64>> =
 pub enum Out {
     Speak(String),
     Notice(String),
+    // Something worth maybe mentioning; the ambient agent decides whether to say it now.
+    Fact(String),
 }
 
 // (name, default interval minutes, config key overriding the interval) — Python's _SCHEDULE.
@@ -533,6 +535,19 @@ impl Heartbeat {
         (self.out)(Out::Notice(text.to_string()));
     }
 
+    // A nag: always posted to notices; with the ambient agent on, it decides whether to say it now,
+    // otherwise it's spoken if it always was.
+    fn hand_over(&self, text: &str, level: &str, speak_without_agent: bool) {
+        post(text, level);
+        if enabled(&config::load(), "agent_enabled", true) {
+            (self.out)(Out::Fact(text.to_string()));
+        } else if speak_without_agent {
+            self.speak(text);
+        } else {
+            (self.out)(Out::Notice(text.to_string()));
+        }
+    }
+
     fn say_and_post(&self, text: &str, level: &str) {
         self.speak(text);
         post(text, level);
@@ -641,9 +656,10 @@ impl Heartbeat {
                 let unread = count_unread();
                 if unread > 0 && !is_quiet(conf, Local::now().minutes_of_day()) {
                     let s = if unread == 1 { "" } else { "s" };
-                    self.say_and_post(
+                    self.hand_over(
                         &format!("You're back from {proc} — {unread} notice{s} waiting."),
                         "INFO",
+                        true,
                     );
                 }
             }
@@ -682,7 +698,8 @@ impl Heartbeat {
         if fired.is_some_and(|f| clock.utc - f < cooldown) {
             return;
         }
-        if enabled(conf, "idle_return_enabled", true) {
+        // The ambient agent already takes a look when the user comes back.
+        if enabled(conf, "idle_return_enabled", true) && !enabled(conf, "agent_enabled", true) {
             let mut text = format!(
                 "Welcome back — you were away for {}.",
                 format_duration((clock.utc - since) / 60)
@@ -726,7 +743,11 @@ impl Heartbeat {
         }
         self.last_on_ac = Some(on_ac);
         self.state["power_fired"] = clock.stamp(clock.utc).into();
-        self.say_and_post(&power_line(on_ac, percent, clock.utc as usize), "INFO");
+        self.hand_over(
+            &power_line(on_ac, percent, clock.utc as usize),
+            "INFO",
+            true,
+        );
         self.save();
     }
 
@@ -928,7 +949,7 @@ impl Heartbeat {
                 self.state["nudged"] = json!([key]);
             }
             self.save();
-            self.say_and_post(&text, "URGENT");
+            self.hand_over(&text, "URGENT", true);
         }
     }
 
@@ -954,12 +975,13 @@ impl Heartbeat {
             return;
         }
         for r in due {
-            self.say_and_post(
+            self.hand_over(
                 &format!(
                     "Reminder still open: {}. Say \"mark it done\" once it's handled.",
                     r.title
                 ),
                 "INFO",
+                true,
             );
         }
         self.state["reminder_nag_slot"] = clock.stamp(slot).into();
@@ -991,7 +1013,7 @@ impl Heartbeat {
             .chars()
             .take(280)
             .collect();
-        self.post(&text, "URGENT");
+        self.hand_over(&text, "URGENT", false);
         let mut ids = seen;
         ids.extend(fresh.iter().map(|e| e.id.clone()));
         self.state["seen_urgent_email_ids"] = json!(keep_last(ids, 500));
@@ -1035,8 +1057,11 @@ impl Heartbeat {
                 format!("{} — {}", item.course, item.title)
             };
             let text = format!("Deadline ({threshold}): {label}");
-            post(&text, if threshold == "72h" { "INFO" } else { "URGENT" });
-            (self.out)(Out::Notice(text));
+            self.hand_over(
+                &text,
+                if threshold == "72h" { "INFO" } else { "URGENT" },
+                false,
+            );
             changed = true;
         }
         if changed {
@@ -1227,12 +1252,13 @@ impl Heartbeat {
                     .to_string()
             })
             .collect();
-        self.post(
+        self.hand_over(
             &format!("GitHub: {}", lines.join("; "))
                 .chars()
                 .take(280)
                 .collect::<String>(),
             "INFO",
+            false,
         );
         let mut ids = seen;
         ids.extend(fresh.iter().map(|e| e.id.clone()));
@@ -1399,12 +1425,13 @@ impl Heartbeat {
                     .take(3)
                     .collect::<Vec<_>>()
                     .join("; ");
-                self.post(
+                self.hand_over(
                     &format!("Build watch: tests failing in {repo} — {failing}")
                         .chars()
                         .take(280)
                         .collect::<String>(),
                     "URGENT",
+                    false,
                 );
             }
         }
@@ -1415,9 +1442,10 @@ impl Heartbeat {
                 crate::github::latest_workflow_run(&token, &release_repo)
         {
             if conclusion == "failure" {
-                self.post(
+                self.hand_over(
                     &format!("Build watch: last release build failed — {url}"),
                     "URGENT",
+                    false,
                 );
             }
             self.state["last_workflow_conclusion"] = conclusion.into();

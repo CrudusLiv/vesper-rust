@@ -25,7 +25,15 @@ did or offering it. Never repeat anything under 'Already said today', and don't 
 they're doing just to comment.";
 const NOTHING: &str = "NOTHING";
 // Windows that say nothing about what the user is doing.
-const IGNORED: &[&str] = &["vesper.exe", "lockapp.exe"];
+const IGNORED: &[&str] = &[
+    "vesper.exe",
+    "lockapp.exe",
+    "searchhost.exe",
+    "openwith.exe",
+    "shellexperiencehost.exe",
+    "startmenuexperiencehost.exe",
+    "raycast.exe",
+];
 // Windows' own shell surfaces (Alt-Tab, tray overflow, taskbar) also report as explorer.exe.
 const SHELL_TITLES: &[&str] = &[
     "",
@@ -164,6 +172,7 @@ fn downloads() -> Vec<String> {
 
 pub fn spawn(
     events: Receiver<Event>,
+    facts: Receiver<String>,
     mcp_config: String,
     out: impl Fn(heartbeat::Out) + Send + 'static,
 ) {
@@ -214,6 +223,12 @@ pub fn spawn(
                         }
                     }
                 }
+            }
+            // Heartbeat nags skip the cooldown: each is new, and already sits in the notices feed.
+            for fact in facts.try_iter() {
+                reasons.push(format!(
+                    "this just came up (already in their notices): {fact}"
+                ));
             }
             if reasons.is_empty() {
                 continue;
@@ -273,8 +288,9 @@ fn look(reason: &str, earlier: &[&str], mcp_config: &str) -> Result<Option<Strin
     };
     brain
         .send(&format!(
-            "Why you're looking: {reason}.\n\nRecent activity:\n{}\n\nAlready said today:\n{said}",
-            recent_activity(15)
+            "Why you're looking: {reason}.\n\nRecent activity:\n{}\n\nUnread notices: {}\n\nAlready said today:\n{said}",
+            recent_activity(15),
+            heartbeat::count_unread()
         ))
         .map_err(|e| e.to_string())?;
     let deadline = Instant::now() + LOOK_TIMEOUT;
