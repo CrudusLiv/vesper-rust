@@ -54,11 +54,13 @@ impl Window {
 pub fn install(window: Window, ctx: egui::Context) -> Result<TrayIcon, Box<dyn Error>> {
     let show = MenuItem::new("Show Vesper", true, None);
     let pause = MenuItem::new("Pause / resume", true, None);
+    let update = MenuItem::new("Update Vesper", true, None);
     let quit = MenuItem::new("Quit", true, None);
     let menu = Menu::new();
-    menu.append_items(&[&show, &pause, &quit])?;
+    menu.append_items(&[&show, &pause, &update, &quit])?;
 
     let (show_id, pause_id, quit_id) = (show.id().clone(), pause.id().clone(), quit.id().clone());
+    let update_id = update.id().clone();
     let menu_ctx = ctx.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
         if event.id == quit_id {
@@ -68,6 +70,9 @@ pub fn install(window: Window, ctx: egui::Context) -> Result<TrayIcon, Box<dyn E
         if event.id == pause_id {
             crate::config::set_paused(!crate::config::paused());
             menu_ctx.request_repaint();
+        }
+        if event.id == update_id {
+            crate::update::request();
         }
         if event.id == show_id {
             window.show();

@@ -29,6 +29,7 @@ mod server;
 mod speak;
 mod tools;
 mod tray;
+mod update;
 mod vault;
 mod voice;
 
@@ -51,7 +52,7 @@ use serde_json::{Value, json};
 use speak::Say;
 use tray_icon::TrayIcon;
 use voice::VoiceEvent;
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::core::w;
@@ -271,6 +272,15 @@ impl App {
         );
         let conversation = Arc::new(Mutex::new(Vec::new()));
         let ctx = cc.egui_ctx.clone();
+        let update_tx = heartbeat_tx.clone();
+        let update_ctx = cc.egui_ctx.clone();
+        update::spawn(
+            config::load()["auto_update"].as_bool().unwrap_or(true),
+            move |text| {
+                let _ = update_tx.send(heartbeat::Out::Notice(text));
+                update_ctx.request_repaint();
+            },
+        );
         let checks_tx = heartbeat_tx.clone();
         let checks_ctx = cc.egui_ctx.clone();
         thread::spawn(move || {
@@ -1107,10 +1117,23 @@ fn main() -> eframe::Result {
     }
 
     // Held for the life of the process: a second copy would double-log sense events.
-    let _instance = unsafe { CreateMutexW(None, true, w!("Local\\vesper")) };
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        return Ok(());
-    }
+    // After a self-update the old copy is still exiting, so the new one waits for its mutex.
+    let restarted = std::env::args().any(|a| a == "--restarted");
+    let mut waits = 0;
+    let _instance = loop {
+        let instance = unsafe { CreateMutexW(None, true, w!("Local\\vesper")) };
+        if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+            break instance;
+        }
+        if let Ok(handle) = instance {
+            let _ = unsafe { CloseHandle(handle) };
+        }
+        if !restarted || waits == 40 {
+            return Ok(());
+        }
+        waits += 1;
+        thread::sleep(Duration::from_millis(500));
+    };
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
