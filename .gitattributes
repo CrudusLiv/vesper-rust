@@ -1,0 +1,4 @@
+# Third-party three.js: kept out of GitHub's language stats.
+ui/three.min.js linguist-vendored
+ui/three.module.js linguist-vendored
+ui/three-addons/** linguist-vendored

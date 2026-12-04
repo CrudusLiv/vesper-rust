@@ -1,58 +1,174 @@
 # Vesper
 
-A personal desktop assistant for Windows, written in Rust. Vesper lives in the tray, talks with a
-cloned voice, listens on push-to-talk, and uses the `claude` CLI as its brain, with local tools for
-notes, calendar, email, files and the PC itself.
+**A voice-first personal assistant for Windows, written in Rust.**
 
-## What it does
+Vesper lives in the system tray, listens when you hold a key, answers in a cloned human voice, and
+quietly keeps an eye on your day: your calendar, inbox, deadlines, notes and what's on your screen.
+It uses the `claude` CLI as its brain and gives it a set of local tools through its own
+[MCP](https://modelcontextprotocol.io) server, so it can actually *do* things (add a reminder,
+log an expense, open an app, search your notes) rather than just talk about them.
 
-- **Voice**: push-to-talk with local Whisper; replies spoken with a cloned Chatterbox voice
-  (falls back to Kokoro, then the Windows voice), with ducking and clap-to-interrupt.
-- **Brain**: the `claude` CLI, given Vesper's own MCP tool server. Anything that changes your data
-  asks first on an approval card (or by voice).
-- **Tools**: Obsidian-style vault with hybrid search, Google Calendar / Tasks / Gmail, finance,
-  deadlines, jobs, file search, app launching and PC control, screen reading with vision.
-- **Ambient**: a heartbeat for briefings and nudges, and an agent that notices app switches, long
-  focus, meetings and downloads.
-- **UI**: an orb window (WebView2) with tabs for notices, calendar, reminders, finance and settings,
-  plus a speaking popup while hidden.
+It started life as a Python app and was rewritten in Rust as a single native executable: one
+process, no Python runtime for the core, ~13k lines across 34 modules, with 80+ tests.
 
-## Build
+---
 
-Needs Windows, stable Rust, LLVM (for whisper-rs bindgen) and CMake.
+## Highlights
+
+- **Talk to it like a person.** Push-to-talk speech recognition runs locally with Whisper. Replies
+  stream back sentence by sentence in a cloned voice (Chatterbox Turbo), written to be *spoken*:
+  contractions, natural pauses, the occasional `[chuckle]` or `[sigh]` performed by the voice.
+- **It acts, safely.** About 30 tools: calendar, reminders, Gmail triage, notes, finance, files,
+  windows, volume and media. Anything that changes your data shows an approval card first, and
+  you can approve it by clicking or just saying "yeah, go ahead".
+- **It notices things.** A background heartbeat delivers briefings and deadline nudges; an ambient
+  agent watches for app switches, long focus sessions, upcoming meetings and new downloads, and
+  decides on its own whether something is worth saying.
+- **It remembers.** Conversation turns and facts go into a local SQLite memory with hybrid search
+  (FTS5 keyword plus MiniLM vector embeddings via `sqlite-vec`), and a daily reflection distils
+  the day into notes in your vault.
+- **It looks after itself.** Self-updates from this repo, relaunches after a crash, starts with
+  Windows if you want it to, and writes a rolling log of anything that goes wrong.
+
+## Screens and surfaces
+
+| Surface | What it is |
+| --- | --- |
+| **Orb window** | WebView2 UI: animated orb with lip-synced face, chat, and tabs for notices, calendar, reminders, deadlines, finance, jobs, apps, usage and settings |
+| **Speaking capsule** | A small always-on-top popup that shows what Vesper is saying while the main window is hidden |
+| **Tray** | Show, pause, update, Start with Windows, quit |
+| **Hotkeys** | Push-to-talk, show/hide, screen-read capture/ask/copy/dismiss, all rebindable in Settings |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Mic[Push-to-talk mic] --> Whisper[Whisper STT<br/>local]
+    Whisper --> App
+    UI[Orb WebView2 UI] <-->|WebSocket + HTTP<br/>127.0.0.1, session token| App
+
+    subgraph App[vesper.exe]
+        direction TB
+        Brain[Brain<br/>claude CLI session]
+        Heartbeat[Heartbeat<br/>briefings, nudges]
+        Agent[Ambient agent]
+        Sense[Sense<br/>focus, idle, apps]
+        Speak[Speech queue<br/>ducking, barge-in]
+    end
+
+    Brain <-->|MCP stdio| MCP[vesper --mcp<br/>tool server]
+    Agent <-->|MCP, safe tools only| MCP
+    MCP --> Approve{Approval card<br/>or voice yes/no}
+    Approve --> Tools[(Vault, Google, finance,<br/>files, windows, memory)]
+    Sense --> Agent
+    Brain --> Speak
+    Heartbeat --> Speak
+    Speak --> TTS[Chatterbox clone<br/>→ Kokoro → SAPI]
+```
+
+- **One binary, two roles.** `vesper.exe` is the app; `vesper.exe --mcp` is the tool server that
+  the `claude` CLI spawns. The tool server asks the app for approval over a loopback port before
+  running anything gated.
+- **The brain is a long-lived `claude` session** with a persona, a "write for speech" prompt and
+  memory context injected. It restarts itself if it dies.
+- **The ambient agent runs on a cheaper model** with a restricted tool allowlist: it can read your
+  calendar or search notes freely, but anything else still asks.
+- **Speech is a pipeline:** streamed text is cut into sentence-sized chunks, cleaned of markdown,
+  synthesised by a Chatterbox worker process (falling back to Kokoro ONNX, then Windows SAPI), and
+  played while other apps' audio is ducked. Clapping or talking over it stops it.
+- **Privacy by default:** window titles are redacted for sensitive apps, the UI server only
+  answers `127.0.0.1` with a per-session token (and rejects DNS-rebinding hosts), tool output is
+  treated as untrusted data, and a secret denylist keeps credentials out of file reads.
+
+## Tools
+
+| Area | Tools |
+| --- | --- |
+| Calendar and tasks | `upcoming_events`, `create_calendar_event`, `delete_calendar_event`, `upcoming_reminders`, `create_reminder`, `complete_reminder` |
+| Email | `triage_inbox`, `filter_subscriptions` |
+| Notes and memory | `search_vault`, `read_note`, `create_note`, `append_note`, `write_draft`, `write_scratch`, `remember_fact`, `forget_fact` |
+| Deadlines and money | `complete_deadline`, `log_expense`, `log_income` |
+| Files | `find_files`, `search_files` |
+| PC control | `launch_app`, `list_windows`, `focus_window`, `set_volume`, `media_control` |
+| Safety | `undo_last_action` |
+
+## Tech stack
+
+| Concern | Choice |
+| --- | --- |
+| Language | Rust 2024 edition |
+| Native UI and windowing | `eframe`/`egui`, `wry` (WebView2), `tray-icon`, `windows` crate (Win32) |
+| Speech in | `whisper-rs` (whisper.cpp), `cpal` audio capture |
+| Speech out | Chatterbox Turbo (Python worker), Kokoro via `ort` (ONNX Runtime) + `misaki-rs`, SAPI |
+| Memory and search | `rusqlite` (bundled SQLite, FTS5), `sqlite-vec`, MiniLM embeddings on ONNX Runtime |
+| Networking | `ureq` for Google/GitHub APIs, `tungstenite` WebSocket for the UI |
+| Brain | `claude` CLI with an MCP stdio server |
+| CI | GitHub Actions on Windows: fmt, clippy `-D warnings`, tests, and a prebuilt release per commit |
+
+## Getting started
+
+### Requirements
+
+- Windows 10/11
+- [Rust](https://rustup.rs) (stable)
+- [LLVM](https://github.com/llvm/llvm-project/releases) (for whisper-rs bindgen) and CMake
+- [Claude Code](https://claude.com/claude-code) (`claude` on PATH)
+
+### Build and run
 
 ```powershell
+git clone https://github.com/CrudusLiv/vesper-rust
+cd vesper-rust
 cargo build --release
 .\target\release\vesper.exe
 ```
 
 `.cargo/config.toml` points `LIBCLANG_PATH` and `CMAKE` at their default install locations; set
-those environment variables to override.
+those environment variables to override them.
 
-Runtime data (config, models, tokens, memory) lives in `%APPDATA%\Vesper`, never in this repo.
-Optional pieces turn themselves off when missing and say so at startup: the Whisper model
-(`models/ggml-base.en.bin`), Kokoro, Chatterbox (`pip install chatterbox-tts`), and a Google OAuth
-client in `%APPDATA%\Vesper\.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`).
+### Optional pieces
 
-## Updates
+Everything lives in `%APPDATA%\Vesper`, never in the repo. Missing pieces switch themselves off
+and Vesper tells you at startup.
 
-Vesper updates itself from this repo: tray → **Update Vesper**, or automatically every 6 hours
-(`auto_update` in settings). It pulls `main`, downloads the CI-built exe for that commit (or
-compiles if there isn't one yet) and restarts once you've been away for a few minutes.
+| Piece | Where |
+| --- | --- |
+| Whisper model (voice input) | `models\ggml-base.en.bin` |
+| Kokoro voice | `models\kokoro\` |
+| Cloned voice | `pip install chatterbox-tts`, plus a short reference clip of the voice |
+| Google | OAuth client in `.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`), then Settings → Reconnect |
+| Notes | `vault_path` in Settings, pointing at a Markdown folder (Obsidian works) |
 
-## Tray and recovery
+## Updates and reliability
 
-- **Start with Windows** toggles the autostart entry.
-- If Vesper crashes it relaunches itself (it gives up after 5 crashes in 10 minutes).
-- Problems and notices are logged to `%APPDATA%\Vesper\vesper.log`.
-- Numpad `+` shows or hides the window (rebind it under Settings → Keybinds).
+- **Self-update:** tray → **Update Vesper**, or automatically every 6 hours (`auto_update`).
+  Vesper pulls `main`, downloads the CI-built exe for exactly that commit (compiling locally only
+  if CI hasn't finished yet), and restarts once you've been away for five minutes.
+- **Crash recovery:** a tiny supervisor relaunches Vesper if it crashes, and gives up after five
+  crashes in ten minutes rather than looping.
+- **Logs:** problems, notices and panics go to `%APPDATA%\Vesper\vesper.log` (rolled at 1 MB).
 
-## Google sign-in
+## Google sign-in that doesn't expire
 
-If Google signs you out every 7 days, your OAuth app is in **Testing** mode. In Google Cloud
-Console → Google Auth Platform → Audience, choose **Publish app**, then reconnect once in Vesper.
-Published apps keep their sign-in until it's revoked or unused for 6 months.
+Google expires refresh tokens after **7 days** for OAuth apps whose publishing status is
+**Testing**. To keep Vesper signed in:
+
+1. Google Cloud Console → **Google Auth Platform → Audience** → **Publish app**.
+2. Reconnect once in Vesper (Settings or the Calendar tab). Google shows an "unverified app"
+   warning for personal projects; choose *Advanced → Continue*.
+
+Published apps keep their sign-in until you revoke it, change your password, or leave it unused
+for six months. Vesper also re-checks the sign-in hourly and tells you if it ever stops working.
+
+## Development
+
+```powershell
+cargo fmt --check
+cargo clippy --release --all-targets -- -D warnings
+cargo test --release                 # fast unit tests
+cargo test --release -- --ignored    # slow ones that load real models
+```
 
 ## License
 
-MIT
+[MIT](LICENSE)
