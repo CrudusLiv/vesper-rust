@@ -21,3 +21,25 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --release --all-targets -- -D warnings
       - run: cargo test --release
+
+  # Every green main build becomes the "latest" release; Vesper's updater downloads its vesper.exe
+  # when the release's commit matches the one it just pulled.
+  release:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      CMAKE: cmake
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --bin vesper
+      - shell: bash
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest target/release/vesper.exe --target "$GITHUB_SHA" \
+            --title "Latest build (${GITHUB_SHA::7})" --notes "Built from $GITHUB_SHA." --latest

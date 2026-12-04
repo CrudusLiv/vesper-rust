@@ -125,16 +125,81 @@ fn build() -> Result<(), String> {
     let old = exe.with_extension("old.exe");
     let _ = std::fs::remove_file(&old);
     std::fs::rename(&exe, &old).map_err(|e| format!("couldn't move the running exe aside: {e}"))?;
-    run(cargo(), &["build", "--release", "--bin", "vesper"]).inspect_err(|_| {
-        let _ = std::fs::rename(&old, &exe);
-    })?;
+    // CI's prebuilt exe takes seconds; compiling here takes minutes, so it's only the fallback.
+    download_prebuilt()
+        .or_else(|_| run(cargo(), &["build", "--release", "--bin", "vesper"]).map(drop))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&exe);
+            let _ = std::fs::rename(&old, &exe);
+        })
+}
+
+// CI publishes each main build as the "latest" release, tagged with the commit it was built from.
+fn download_prebuilt() -> Result<(), String> {
+    let head = run("git", &["rev-parse", "HEAD"])?;
+    let slug = github_slug(&run("git", &["remote", "get-url", "origin"])?)
+        .ok_or("origin isn't a GitHub repo")?;
+    let release: serde_json::Value = crate::http()
+        .get(format!(
+            "https://api.github.com/repos/{slug}/releases/tags/latest"
+        ))
+        .header("User-Agent", "vesper")
+        .call()
+        .map_err(|e| e.to_string())?
+        .body_mut()
+        .read_json()
+        .map_err(|e| e.to_string())?;
+    if release["target_commitish"].as_str() != Some(head.as_str()) {
+        return Err("no prebuilt exe for this commit yet".into());
+    }
+    let url = release["assets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|a| a["name"] == "vesper.exe")
+        .and_then(|a| a["browser_download_url"].as_str())
+        .ok_or("release has no vesper.exe")?;
+    // Its own agent: the shared one gives up after 30s, too short for an ~80 MB exe.
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(600)))
+            .build(),
+    );
+    let mut response = agent.get(url).call().map_err(|e| e.to_string())?;
+    let mut file = std::fs::File::create(fresh_exe()).map_err(|e| e.to_string())?;
+    std::io::copy(&mut response.body_mut().as_reader(), &mut file).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+// "https://github.com/owner/repo.git" or "git@github.com:owner/repo" -> "owner/repo".
+fn github_slug(remote: &str) -> Option<String> {
+    let (_, path) = remote.trim().split_once("github.com")?;
+    let slug = path.trim_start_matches([':', '/']).trim_end_matches(".git");
+    (slug.split('/').count() == 2).then(|| slug.to_string())
 }
 
 fn restart() -> ! {
     crate::speak::restore_all();
-    // Not current_exe: after the rename it may name the old binary.
-    let fresh = PathBuf::from(REPO).join(r"target\release\vesper.exe");
-    let _ = Command::new(fresh).arg("--restarted").spawn();
+    let _ = Command::new(fresh_exe()).arg("--restarted").spawn();
     std::process::exit(0);
+}
+
+// Not current_exe: after the rename that may name the old binary.
+fn fresh_exe() -> PathBuf {
+    PathBuf::from(REPO).join(r"target\release\vesper.exe")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn github_slug_reads_https_and_ssh_remotes() {
+        assert_eq!(
+            github_slug("https://github.com/a/b.git\n").as_deref(),
+            Some("a/b")
+        );
+        assert_eq!(github_slug("git@github.com:a/b").as_deref(), Some("a/b"));
+        assert_eq!(github_slug("https://gitlab.com/a/b"), None);
+    }
 }
