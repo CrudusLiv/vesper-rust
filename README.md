@@ -169,6 +169,10 @@ cargo test --release                 # fast unit tests
 cargo test --release -- --ignored    # slow ones that load real models
 ```
 
+## Privacy
+
+See [PRIVACY.md](PRIVACY.md) for what Vesper does with your Google data.
+
 ## License
 
 [MIT](LICENSE)
