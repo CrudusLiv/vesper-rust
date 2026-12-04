@@ -298,9 +298,9 @@ fn index(token: &str) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "vesper.png".into());
-    let mut mode = text("ui_render_mode", "orb");
+    let mut mode = text("ui_render_mode", "ascii");
     // Missing face art degrades to the orb, as in Python.
-    if mode != "face" || !ui_dir().join("face").join(&face).is_file() {
+    if !matches!(mode.as_str(), "face" | "ascii") || !ui_dir().join("face").join(&face).is_file() {
         mode = "orb".into();
     }
     let hotkeys = json!({

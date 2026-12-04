@@ -1586,6 +1586,7 @@ body[data-state="speaking"] .mc-bars span:nth-child(4) { animation-delay: .45s; 
 }
 </script>
 <script type="module" src="/static/face/scene.js"></script>
+<script type="module" src="/static/face/ascii.js"></script>
 <script>
 // ── Session token (security gate) ───────────────────────────────────────────
 // Embedded server-side into this page's HTML on every load (see index() in
@@ -4141,7 +4142,7 @@ async function loadSettingsPanel() {
     let modeCtrl = null;
     const dependentWraps = [];
     [
-      { key: 'ui_render_mode', label: 'Render mode', type: 'select', opts: ['orb', 'face'] },
+      { key: 'ui_render_mode', label: 'Render mode', type: 'select', opts: ['ascii', 'orb', 'face'] },
       { key: 'ui_face_mode', label: 'Face style', type: 'select', opts: ['points', 'overlay'], showIf: 'face' },
       { key: 'ui_face_point_count', label: 'Face point count', type: 'number', showIf: 'face' },
       { key: 'ui_face_png_path', label: 'Face PNG filename (blank = vesper.png)', type: 'text', showIf: 'face' },

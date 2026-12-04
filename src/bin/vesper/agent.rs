@@ -315,7 +315,8 @@ fn look(reason: &str, earlier: &[&str], mcp_config: &str) -> Result<Option<Strin
 
 fn answer(text: &str) -> Option<String> {
     let text = text.trim();
-    (!text.is_empty() && !text.trim_end_matches('.').eq_ignore_ascii_case(NOTHING))
+    let bare = text.trim_matches(|c| c == '(' || c == ')' || c == '.');
+    (!text.is_empty() && !bare.eq_ignore_ascii_case(NOTHING))
         .then(|| text.to_string())
 }
 
@@ -513,6 +514,7 @@ mod tests {
     fn nothing_means_nothing() {
         assert_eq!(answer(" NOTHING "), None);
         assert_eq!(answer("Nothing."), None);
+        assert_eq!(answer("(nothing)"), None);
         assert_eq!(answer(""), None);
         assert_eq!(
             answer("Opened your notes."),
