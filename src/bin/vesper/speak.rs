@@ -211,13 +211,13 @@ fn speak(engine: &mut Engine, text: &str) {
             }
         }
         Engine::Kokoro { tts, player } => {
-            if let Ok(audio) = tts.synth(text) {
+            if let Ok(audio) = tts.synth(&strip_tags(text)) {
                 player.push(&audio, KOKORO_RATE);
             }
         }
         Engine::Sapi(voice) => unsafe {
             let _ = voice.Speak(
-                &HSTRING::from(text),
+                &HSTRING::from(strip_tags(text)),
                 (SPF_ASYNC.0 | SPF_IS_NOT_XML.0) as u32,
                 None,
             );
@@ -352,6 +352,18 @@ pub fn split_sentences(buf: &str, min_chars: usize) -> (Vec<String>, String) {
     (sentences, buf[start..].to_string())
 }
 
+// Chatterbox Turbo's paralinguistic tokens: performed by the cloned voice, but noise on screen or
+// in Kokoro/SAPI, which would read the word out.
+const EXPRESSION_TAGS: [&str; 5] = ["[chuckle]", "[laugh]", "[sigh]", "[gasp]", "[clear throat]"];
+
+pub fn strip_tags(text: &str) -> String {
+    let mut out = text.to_string();
+    for tag in EXPRESSION_TAGS {
+        out = out.replace(&format!("{tag} "), "").replace(tag, "");
+    }
+    out.trim().to_string()
+}
+
 pub fn speakable(text: &str) -> String {
     let mut plain = String::new();
     let mut rest = text;
@@ -418,5 +430,15 @@ mod tests {
             "Today Two things: cargo and the docs."
         );
         assert_eq!(speakable("plain text"), "plain text");
+    }
+
+    #[test]
+    fn strip_tags_drops_expression_tags_only() {
+        assert_eq!(
+            strip_tags("[sigh] Okay, fine. That's [laugh] funny."),
+            "Okay, fine. That's funny."
+        );
+        assert_eq!(strip_tags("See [the docs] here"), "See [the docs] here");
+        assert!(speakable("Oh [chuckle] right.").contains("[chuckle]"));
     }
 }

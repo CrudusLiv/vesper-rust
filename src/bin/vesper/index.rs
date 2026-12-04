@@ -289,7 +289,9 @@ mod tests {
         let (files, _) = reindex(&db, &vault, &mut |t| crate::search::embed(t)).unwrap();
         assert!(files > 100, "{files} files");
         let conn = Connection::open(&db).unwrap();
-        let chunks: i64 = conn.query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0)).unwrap();
+        let chunks: i64 = conn
+            .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))
+            .unwrap();
         eprintln!("{files} files, {chunks} chunks");
         drop(conn);
         let _ = std::fs::remove_file(&db);
