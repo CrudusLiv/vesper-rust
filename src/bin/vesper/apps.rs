@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
@@ -32,11 +33,23 @@ fn shortcuts(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 // (lowercase shortcut name, target exe), deduped by name and sorted, from both Start Menus.
-// ponytail: scanned once per run; apps installed later show up after a restart.
-pub fn discover() -> &'static [(String, String)] {
-    static APPS: OnceLock<Vec<(String, String)>> = OnceLock::new();
-    APPS.get_or_init(|| scan().unwrap_or_default())
+// Rescanned at most every RESCAN_EVERY, so newly installed apps show up without a restart.
+pub fn discover() -> Arc<Apps> {
+    static APPS: Mutex<Option<(Instant, Arc<Apps>)>> = Mutex::new(None);
+    let mut apps = APPS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, list)) = &*apps
+        && at.elapsed() < RESCAN_EVERY
+    {
+        return Arc::clone(list);
+    }
+    let list = Arc::new(scan().unwrap_or_default());
+    *apps = Some((Instant::now(), Arc::clone(&list)));
+    list
 }
+
+type Apps = Vec<(String, String)>;
+
+const RESCAN_EVERY: Duration = Duration::from_secs(10 * 60);
 
 fn scan() -> windows::core::Result<Vec<(String, String)>> {
     let mut links = Vec::new();

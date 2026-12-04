@@ -594,6 +594,8 @@ const SETTINGS_ALLOWED: &[&str] = &[
     "ui_undock_hotkey",
     "ui_confirm_yes_hotkey",
     "ui_confirm_no_hotkey",
+    "ui_toggle_hotkey",
+    "auto_update",
     "ui_render_mode",
     "ui_face_mode",
     "ui_face_point_count",

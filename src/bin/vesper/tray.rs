@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -55,12 +55,14 @@ pub fn install(window: Window, ctx: egui::Context) -> Result<TrayIcon, Box<dyn E
     let show = MenuItem::new("Show Vesper", true, None);
     let pause = MenuItem::new("Pause / resume", true, None);
     let update = MenuItem::new("Update Vesper", true, None);
+    let autostart = CheckMenuItem::new("Start with Windows", true, starts_with_windows(), None);
     let quit = MenuItem::new("Quit", true, None);
     let menu = Menu::new();
-    menu.append_items(&[&show, &pause, &update, &quit])?;
+    menu.append_items(&[&show, &pause, &update, &autostart, &quit])?;
 
     let (show_id, pause_id, quit_id) = (show.id().clone(), pause.id().clone(), quit.id().clone());
     let update_id = update.id().clone();
+    let autostart_id = autostart.id().clone();
     let menu_ctx = ctx.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
         if event.id == quit_id {
@@ -70,6 +72,9 @@ pub fn install(window: Window, ctx: egui::Context) -> Result<TrayIcon, Box<dyn E
         if event.id == pause_id {
             crate::config::set_paused(!crate::config::paused());
             menu_ctx.request_repaint();
+        }
+        if event.id == autostart_id {
+            set_start_with_windows(!starts_with_windows());
         }
         if event.id == update_id {
             crate::update::request();
@@ -109,4 +114,31 @@ fn orb_icon() -> Result<Icon, tray_icon::BadIcon> {
         })
         .collect();
     Icon::from_rgba(rgba, SIZE, SIZE)
+}
+
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+
+fn reg(args: &[&str]) -> bool {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("reg")
+        .args(args)
+        .creation_flags(0x0800_0000)
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+fn starts_with_windows() -> bool {
+    reg(&["query", RUN_KEY, "/v", "Vesper"])
+}
+
+// The checkmark flips itself on click, so the menu needs no update afterwards.
+fn set_start_with_windows(on: bool) {
+    if !on {
+        reg(&["delete", RUN_KEY, "/v", "Vesper", "/f"]);
+    } else if let Ok(exe) = std::env::current_exe() {
+        let command = format!("\"{}\"", exe.display());
+        reg(&[
+            "add", RUN_KEY, "/v", "Vesper", "/t", "REG_SZ", "/d", &command, "/f",
+        ]);
+    }
 }

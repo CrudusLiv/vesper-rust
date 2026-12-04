@@ -19,6 +19,7 @@ mod intake;
 mod jobs;
 mod keys;
 mod kokoro;
+mod logfile;
 mod mcp;
 mod pc;
 mod reflect;
@@ -233,6 +234,21 @@ impl App {
         if let Err(e) = keys::start(conf["ptt_key"].as_str().unwrap_or("`")) {
             log.push((Who::System, format!("push-to-talk off: {e}")));
         }
+        let toggle = conf["ui_toggle_hotkey"].as_str().unwrap_or("numpad_add");
+        if let (Some(w), Some(code)) = (window, keys::vk(toggle)) {
+            let presses = keys::watch(vec![code]);
+            let ctx = cc.egui_ctx.clone();
+            thread::spawn(move || {
+                for _ in presses {
+                    if w.is_visible() {
+                        w.hide();
+                    } else {
+                        w.show();
+                    }
+                    ctx.request_repaint();
+                }
+            });
+        }
         if let Some(speaker) = &speaker {
             let speaker = speaker.clone();
             voice::spawn_clap_detector(&conf, move || {
@@ -288,6 +304,19 @@ impl App {
                 let _ = checks_tx.send(heartbeat::Out::Notice(problem));
             }
             checks_ctx.request_repaint();
+            // Google can drop a sign-in any time; say so within the hour, not at the next boot.
+            let mut dead = matches!(google::auth(None), google::Auth::Dead);
+            loop {
+                thread::sleep(Duration::from_secs(3600));
+                let now_dead = matches!(google::auth(None), google::Auth::Dead);
+                if now_dead && !dead {
+                    let _ = checks_tx.send(heartbeat::Out::Notice(
+                        "Google sign-in expired: open the Calendar tab and press Reconnect.".into(),
+                    ));
+                    checks_ctx.request_repaint();
+                }
+                dead = now_dead;
+            }
         });
         heartbeat::spawn(
             move |out| {
@@ -322,6 +351,9 @@ impl App {
                 .ok()
         });
 
+        for (_, problem) in &log {
+            logfile::line(problem);
+        }
         App {
             capsule,
             unprompted: Vec::new(),
@@ -405,6 +437,9 @@ impl App {
             Who::System => "system",
         };
         let text = speak::strip_tags(&text);
+        if matches!(who, Who::System) {
+            logfile::line(&text);
+        }
         self.post(json!({"type": "message", "role": role, "content": text}));
         self.log.push((who, text));
     }
@@ -1115,6 +1150,11 @@ fn main() -> eframe::Result {
         mcp::serve();
         return Ok(());
     }
+    if !std::env::args().any(|a| a == "--child") {
+        supervise();
+        return Ok(());
+    }
+    logfile::catch_panics();
 
     // Held for the life of the process: a second copy would double-log sense events.
     // After a self-update the old copy is still exiting, so the new one waits for its mutex.
@@ -1196,6 +1236,40 @@ fn killswitch_phrase(text: &str) -> Option<bool> {
             let p = p.to_lowercase();
             !(p.contains("resume") || p.contains("back"))
         })
+}
+
+// Runs Vesper as a child and relaunches it after a crash. A clean exit (Quit, an update's
+// restart, a second copy bowing out) ends this too.
+fn supervise() {
+    let Ok(me) = std::env::current_exe() else {
+        return;
+    };
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut crashes: Vec<Instant> = Vec::new();
+    loop {
+        let status = std::process::Command::new(&me)
+            .args(&args)
+            .arg("--child")
+            .status();
+        let Ok(status) = status else {
+            return;
+        };
+        if status.success() {
+            return;
+        }
+        logfile::line(&format!("Vesper exited with {status}; relaunching"));
+        crashes.retain(|t| t.elapsed() < Duration::from_secs(600));
+        crashes.push(Instant::now());
+        if crashes.len() >= 5 {
+            logfile::line("Vesper crashed 5 times in 10 minutes; not relaunching");
+            return;
+        }
+        // The crashed copy's single-instance mutex may linger a moment.
+        if !args.iter().any(|a| a == "--restarted") {
+            args.push("--restarted".into());
+        }
+        thread::sleep(Duration::from_secs(3));
+    }
 }
 
 #[cfg(test)]
