@@ -2,6 +2,7 @@
 
 mod agent;
 mod apps;
+mod bar;
 mod brain;
 mod capsule;
 mod chatterbox;
@@ -28,6 +29,8 @@ mod search;
 mod sense;
 mod server;
 mod speak;
+mod timers;
+mod toast;
 mod tools;
 mod tray;
 mod update;
@@ -103,6 +106,10 @@ struct App {
     brain_restarts: u32,
     screen_events: Receiver<screen::ScreenOut>,
     capsule: Option<capsule::Capsule>,
+    bar: Option<bar::Bar>,
+    // The quick bar's hotkey slot and presses, and the key name it's bound to now.
+    bar_presses: Option<(usize, Receiver<()>)>,
+    bar_key: Option<String>,
     unprompted: Vec<String>,
     facts: Sender<String>,
     queued: VecDeque<String>,
@@ -235,8 +242,8 @@ impl App {
             log.push((Who::System, format!("push-to-talk off: {e}")));
         }
         let toggle = conf["ui_toggle_hotkey"].as_str().unwrap_or("numpad_add");
-        if let (Some(w), Some(code)) = (window, keys::vk(toggle)) {
-            let presses = keys::watch(vec![code]);
+        if let Some(w) = window {
+            let presses = keys::watch_named(&[toggle]);
             let ctx = cc.egui_ctx.clone();
             thread::spawn(move || {
                 for _ in presses {
@@ -318,6 +325,17 @@ impl App {
                 dead = now_dead;
             }
         });
+        let timer_tx = heartbeat_tx.clone();
+        let timer_ctx = cc.egui_ctx.clone();
+        timers::spawn(move |label| {
+            let text = if label == "Timer" {
+                "Your timer's done.".to_string()
+            } else {
+                format!("Time's up: {label}.")
+            };
+            let _ = timer_tx.send(heartbeat::Out::Speak(text));
+            timer_ctx.request_repaint();
+        });
         heartbeat::spawn(
             move |out| {
                 let _ = heartbeat_tx.send(out);
@@ -350,12 +368,33 @@ impl App {
                 .map_err(|e| log.push((Who::System, format!("speaking popup unavailable: {e}"))))
                 .ok()
         });
+        let bar = server.as_ref().filter(|_| webview.is_some()).and_then(|s| {
+            bar::Bar::open(s.port)
+                .map_err(|e| log.push((Who::System, format!("quick bar unavailable: {e}"))))
+                .ok()
+        });
+        // Registered unbound, then bound by sync_bar_key, which also picks up rebinds from Settings.
+        let bar_presses = bar.is_some().then(|| {
+            let (slot, presses) = keys::watch_combo(0, Vec::new());
+            let (tx, rx) = mpsc::channel();
+            let ctx = cc.egui_ctx.clone();
+            thread::spawn(move || {
+                for _ in presses {
+                    let _ = tx.send(());
+                    ctx.request_repaint();
+                }
+            });
+            (slot, rx)
+        });
 
         for (_, problem) in &log {
             logfile::line(problem);
         }
         App {
             capsule,
+            bar,
+            bar_presses,
+            bar_key: None,
             unprompted: Vec::new(),
             facts,
             queued: VecDeque::new(),
@@ -491,6 +530,30 @@ impl App {
             self.input = text;
             self.send();
         }
+    }
+
+    // Settings can rebind the quick bar any time; the new key works without a restart.
+    fn sync_bar_key(&mut self) {
+        let Some((slot, _)) = &self.bar_presses else {
+            return;
+        };
+        let key = config::load()["quickbar_hotkey"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        if self.bar_key.as_ref() == Some(&key) {
+            return;
+        }
+        match keys::combo(&key) {
+            Some((mods, code)) => keys::rebind(*slot, mods, vec![code]),
+            None => {
+                keys::rebind(*slot, 0, Vec::new());
+                if !key.is_empty() {
+                    self.show(Who::System, format!("unknown quick bar key {key:?}"));
+                }
+            }
+        }
+        self.bar_key = Some(key);
     }
 
     fn tool_done(&mut self) {
@@ -696,7 +759,15 @@ impl eframe::App for App {
             }
         }
         let proactive: Vec<heartbeat::Out> = self.heartbeat.try_iter().collect();
+        // With the window tucked away, what Vesper says or posts also waits in the notification centre.
+        let toasts = self.window.is_some_and(|w| !w.is_visible())
+            && config::load()["toasts_enabled"].as_bool().unwrap_or(true);
         for out in proactive {
+            if let (true, heartbeat::Out::Speak(text) | heartbeat::Out::Notice(text)) =
+                (toasts, &out)
+            {
+                toast::show("Vesper", &speak::strip_tags(text));
+            }
             match out {
                 heartbeat::Out::Speak(text) => {
                     self.unprompted.push(text.clone());
@@ -746,6 +817,15 @@ impl eframe::App for App {
             }
         }
 
+        self.sync_bar_key();
+        let bar_pressed = self
+            .bar_presses
+            .as_ref()
+            .is_some_and(|(_, rx)| rx.try_iter().count() % 2 == 1);
+        if let (true, Some(bar)) = (bar_pressed, &self.bar) {
+            bar.toggle();
+        }
+
         let commands: Vec<server::Cmd> = self.commands.try_iter().collect();
         for command in commands {
             match command {
@@ -754,6 +834,16 @@ impl eframe::App for App {
                 server::Cmd::Input(text) => {
                     self.input = text;
                     self.send();
+                }
+                server::Cmd::HideBar => {
+                    if let Some(bar) = &self.bar {
+                        bar.hide();
+                    }
+                }
+                server::Cmd::ExpandBar => {
+                    if let Some(bar) = &self.bar {
+                        bar.expand();
+                    }
                 }
                 server::Cmd::Confirm(id, approve) => {
                     if let Some(i) = self.pending.iter().position(|(a, _)| a.id == id)

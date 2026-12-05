@@ -18,12 +18,15 @@ use crate::{config, google, heartbeat, vault};
 const NOTE: &str = "You are running in the background, not in a conversation: the user didn't ask \
 you anything. You get a snapshot of what they're doing on their PC. Decide whether there is something \
 genuinely useful to do or say right now. Most of the time there isn't, and then reply with exactly \
-NOTHING. If there is, act with your tools when it clearly helps (opening or focusing apps, drafts, \
-scratch notes, reminders, reading their notes, calendar or email to prepare something); tools that \
-change their records will ask them first. Then reply with one short spoken sentence saying what you \
-did or offering it. Never repeat anything under 'Already said today', and don't comment on what \
-they're doing just to comment.";
-const NOTHING: &str = "NOTHING";
+SKIP and nothing else. If there is, act with your tools when it clearly helps (opening or focusing \
+apps, drafts, scratch notes, reminders, reading their notes, calendar or email to prepare something); \
+tools that change their records will ask them first. Then reply with SAY: followed by one short \
+spoken sentence saying what you did or offering it, e.g. \"SAY: Your essay's due at midnight, want \
+me to open it?\". Only text after SAY: is spoken; anything else is thrown away, so never use SAY: to \
+explain why you're staying quiet. Never repeat anything under 'Already said today', and don't \
+comment on what they're doing just to comment.";
+// Only a final message starting with this is spoken; everything else is silence.
+const SAY: &str = "SAY:";
 // Windows that say nothing about what the user is doing.
 const IGNORED: &[&str] = &[
     "vesper.exe",
@@ -246,7 +249,7 @@ pub fn spawn(
             let earlier: Vec<&str> = said.iter().map(|(_, s)| s.as_str()).collect();
             let reason = reasons.join("; ");
             let result = look(&reason, &earlier, &mcp_config);
-            // Every look, including the ones that end in NOTHING, so quiet decisions can be tuned.
+            // Every look, including the quiet ones, so quiet decisions can be tuned.
             let answer = match &result {
                 Ok(line) => json!(line),
                 Err(e) => json!(format!("error: {e}")),
@@ -274,7 +277,7 @@ fn look(reason: &str, earlier: &[&str], mcp_config: &str) -> Result<Option<Strin
     let agent_dir = dir.join("brain").join("agent");
     std::fs::create_dir_all(&agent_dir).map_err(|e| e.to_string())?;
     let system = format!("{}\n\n{NOTE}", crate::system_prompt(&dir));
-    // Most looks end in NOTHING, so a cheaper model than the chat brain's does the job.
+    // Most looks end in SKIP, so a cheaper model than the chat brain's does the job.
     let model = config::load()["agent_model"]
         .as_str()
         .unwrap_or("sonnet")
@@ -313,11 +316,19 @@ fn look(reason: &str, earlier: &[&str], mcp_config: &str) -> Result<Option<Strin
     Ok(answer(&text))
 }
 
+// Fails closed: a reply that isn't an explicit SAY: (a "nothing right now", an explanation of
+// why it's quiet, a stray tool narration) is never spoken.
 fn answer(text: &str) -> Option<String> {
     let text = text.trim();
-    let bare = text.trim_matches(|c| c == '(' || c == ')' || c == '.');
-    (!text.is_empty() && !bare.eq_ignore_ascii_case(NOTHING))
-        .then(|| text.to_string())
+    let said = text
+        .get(..SAY.len())
+        .filter(|head| head.eq_ignore_ascii_case(SAY))
+        .map(|_| text[SAY.len()..].trim())?;
+    let bare = said.trim_matches(|c: char| c == '(' || c == ')' || c == '.' || c == '"');
+    let quiet = bare.is_empty()
+        || bare.eq_ignore_ascii_case("skip")
+        || bare.to_lowercase().starts_with("nothing");
+    (!quiet).then(|| said.to_string())
 }
 
 // Oldest first, e.g. "12 min ago: using code.exe — main.rs".
@@ -511,15 +522,28 @@ mod tests {
     }
 
     #[test]
-    fn nothing_means_nothing() {
-        assert_eq!(answer(" NOTHING "), None);
-        assert_eq!(answer("Nothing."), None);
-        assert_eq!(answer("(nothing)"), None);
-        assert_eq!(answer(""), None);
+    fn only_say_is_spoken() {
+        // Real quiet replies the agent gave instead of the keyword; all used to be spoken.
+        for quiet in [
+            "SKIP",
+            "NOTHING",
+            "Nothing right now.",
+            "(no output — nothing urgent)",
+            "(nothing — personal time, no urgent work)",
+            "Nothing urgent. Keep going.",
+            "Nothing urgent flagged. You're clear to keep going.",
+            "",
+            "SAY:",
+            "SAY: (nothing)",
+            "say: Nothing right now.",
+        ] {
+            assert_eq!(answer(quiet), None, "{quiet:?} should stay quiet");
+        }
         assert_eq!(
-            answer("Opened your notes."),
+            answer(" SAY: Opened your notes. "),
             Some("Opened your notes.".into())
         );
+        assert_eq!(answer("say: Plug in soon."), Some("Plug in soon.".into()));
     }
 
     #[test]

@@ -37,6 +37,8 @@ process, no Python runtime for the core, ~13k lines across 34 modules, with 80+ 
 | **Orb window** | WebView2 UI: animated orb with lip-synced face, chat, and tabs for notices, calendar, reminders, deadlines, finance, jobs, apps, usage and settings |
 | **Speaking capsule** | A small always-on-top popup that shows what Vesper is saying while the main window is hidden |
 | **Tray** | Show, pause, update, Start with Windows, quit |
+| **Quick bar** | `Ctrl+Alt+Space` (rebind in Settings → Keybinds) opens a Spotlight-style box: type a request, read the reply, Esc to close |
+| **Notifications** | While the window is hidden, briefings, nudges and timers also land as Windows toasts |
 | **Hotkeys** | Push-to-talk, show/hide, screen-read capture/ask/copy/dismiss, all rebindable in Settings |
 
 ## Architecture
@@ -90,6 +92,7 @@ flowchart LR
 | Deadlines and money | `complete_deadline`, `log_expense`, `log_income` |
 | Files | `find_files`, `search_files` |
 | PC control | `launch_app`, `list_windows`, `focus_window`, `set_volume`, `media_control` |
+| Timers | `set_timer`, `list_timers`, `cancel_timer` |
 | Safety | `undo_last_action` |
 
 ## Tech stack

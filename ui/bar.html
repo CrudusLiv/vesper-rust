@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vesper</title>
+<style>
+  @font-face {
+    font-family: 'IBM Plex Sans'; font-weight: 400;
+    src: url('/static/fonts/IBMPlexSans-Regular.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'IBM Plex Mono'; font-weight: 400;
+    src: url('/static/fonts/IBMPlexMono-Regular.woff2') format('woff2');
+  }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body {
+    background: #100e16; color: #e8e4f0;
+    font: 15px/1.5 'IBM Plex Sans', 'Segoe UI', sans-serif;
+    display: flex; flex-direction: column;
+    border: 1px solid rgba(160,130,230,0.35); border-radius: 8px; box-sizing: border-box;
+  }
+  #row { display: flex; align-items: center; gap: 12px; padding: 0 16px; height: 56px; flex: none; }
+  #dot {
+    width: 10px; height: 10px; border-radius: 50%; flex: none;
+    background: #8f6fe0; box-shadow: 0 0 8px 2px rgba(143,111,224,.6);
+  }
+  body[data-state="thinking"] #dot { background: #c2a878; animation: pulse 1.2s ease-in-out infinite; }
+  body[data-state="speaking"] #dot { animation: pulse .6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  #q {
+    flex: 1; background: none; border: 0; outline: 0; color: inherit;
+    font: inherit; font-size: 18px;
+  }
+  #q::placeholder { color: #6e6880; }
+  #hint { font: 11px 'IBM Plex Mono', monospace; color: #6e6880; flex: none; }
+  #out {
+    flex: 1; overflow-y: auto; padding: 0 16px 14px 38px; white-space: pre-wrap;
+    border-top: 1px solid rgba(160,130,230,0.15); display: none;
+  }
+  body.has-out #out { display: block; padding-top: 12px; }
+  .confirm { margin-top: 10px; display: flex; gap: 8px; align-items: center; }
+  .confirm button {
+    font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 6px; cursor: pointer;
+    border: 1px solid rgba(160,130,230,0.4); background: #1c1826; color: inherit;
+  }
+  .confirm button:focus-visible { outline: 2px solid #b9a6ff; }
+  .muted { color: #8d8799; }
+</style>
+</head>
+<body data-state="idle">
+<div id="row">
+  <div id="dot"></div>
+  <input id="q" placeholder="Ask Vesper…" autocomplete="off" spellcheck="false" aria-label="Ask Vesper">
+  <span id="hint">esc to close</span>
+</div>
+<div id="out" aria-live="polite"></div>
+<script>
+const TOKEN = "__VESPER_TOKEN__";
+const q = document.getElementById('q');
+const out = document.getElementById('out');
+let waiting = false;
+
+function post(url, body) {
+  return fetch(url, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-Vesper-Token': TOKEN},
+    body: JSON.stringify(body || {}),
+  });
+}
+function hide() { post('/cmd/bar/hide'); }
+function say(text, cls) {
+  if (!document.body.classList.contains('has-out')) post('/cmd/bar/expand');
+  document.body.classList.add('has-out');
+  const p = document.createElement('div');
+  if (cls) p.className = cls;
+  p.textContent = text;
+  out.appendChild(p);
+  out.scrollTop = out.scrollHeight;
+  return p;
+}
+// Called by the app each time the bar opens.
+function focusInput() { q.focus(); q.select(); }
+function resetBar() {
+  waiting = false;
+  out.textContent = '';
+  document.body.classList.remove('has-out');
+}
+
+q.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { hide(); return; }
+  if (e.key !== 'Enter') return;
+  const text = q.value.trim();
+  if (!text) return;
+  q.value = '';
+  out.textContent = '';
+  say(text, 'muted');
+  waiting = true;
+  post('/input', {text}).then(r => { if (!r.ok) say('Vesper didn\'t get that (' + r.status + ').'); })
+    .catch(() => say('Vesper isn\'t reachable.'));
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+
+(function connect() {
+  const ws = new WebSocket(`ws://${location.host}/ws?t=${encodeURIComponent(TOKEN)}`);
+  ws.onmessage = ({ data }) => {
+    const ev = JSON.parse(data);
+    if (ev.type === 'state') document.body.dataset.state = ev.value;
+    if (!waiting) return;
+    if (ev.type === 'message' && ev.role === 'assistant' && ev.content) {
+      say(ev.content);
+    } else if (ev.type === 'confirm') {
+      const box = say('Allow ' + ev.tool + '?');
+      const row = document.createElement('div');
+      row.className = 'confirm';
+      for (const [label, approve] of [['Yes', true], ['No', false]]) {
+        const b = document.createElement('button');
+        b.textContent = label;
+        b.onclick = () => { post('/cmd/confirm', {id: ev.id, approve}); row.remove(); };
+        row.appendChild(b);
+      }
+      box.appendChild(row);
+      row.firstChild.focus();
+    }
+  };
+  ws.onclose = () => setTimeout(connect, 1000);
+})();
+</script>
+</body>
+</html>

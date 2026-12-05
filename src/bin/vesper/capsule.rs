@@ -35,7 +35,7 @@ pub struct Capsule {
     hide_at: Option<Instant>,
 }
 
-struct Handle(isize);
+pub(crate) struct Handle(pub(crate) isize);
 
 impl HasWindowHandle for Handle {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {

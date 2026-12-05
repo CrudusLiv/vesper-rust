@@ -203,6 +203,22 @@ pub fn count_unread() -> usize {
 
 // ---- Windows signals -------------------------------------------------------
 
+// Why Windows itself would hold notifications right now: a full-screen app or game, a
+// presentation, or Windows' own quiet time. Windows 11's Focus toggle isn't exposed here.
+pub fn do_not_disturb() -> Option<&'static str> {
+    use windows::Win32::UI::Shell::{
+        QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN,
+        SHQueryUserNotificationState,
+    };
+    match unsafe { SHQueryUserNotificationState() }.ok()? {
+        QUNS_BUSY => Some("a full-screen app"),
+        QUNS_RUNNING_D3D_FULL_SCREEN => Some("a full-screen game"),
+        QUNS_PRESENTATION_MODE => Some("presentation mode"),
+        QUNS_QUIET_TIME => Some("Windows quiet time"),
+        _ => None,
+    }
+}
+
 fn running_processes() -> Vec<String> {
     let mut names = Vec::new();
     unsafe {
@@ -632,9 +648,10 @@ impl Heartbeat {
         }
     }
 
-    fn check_activity(&mut self, conf: &Value) {
+    // A silence_when_running app that's open, by name.
+    fn silencing_app(conf: &Value) -> Option<String> {
         if !enabled(conf, "activity_awareness_enabled", false) {
-            return;
+            return None;
         }
         let wanted: Vec<String> = conf["silence_when_running"]
             .as_array()
@@ -645,16 +662,26 @@ impl Heartbeat {
             })
             .unwrap_or_default();
         if wanted.is_empty() {
-            return;
+            return None;
         }
         let running = running_processes();
         let mut hits: Vec<&String> = wanted.iter().filter(|w| running.contains(w)).collect();
         hits.sort();
-        match (hits.first(), &self.busy_proc) {
+        hits.first().map(|h| (*h).clone())
+    }
+
+    fn check_activity(&mut self, conf: &Value) {
+        let hit = Self::silencing_app(conf).or_else(|| {
+            enabled(conf, "dnd_fullscreen", true)
+                .then(do_not_disturb)
+                .flatten()
+                .map(str::to_string)
+        });
+        match (hit.as_ref(), &self.busy_proc) {
             (Some(hit), _) => {
-                self.busy_proc = Some((*hit).clone());
+                self.busy_proc = Some(hit.clone());
                 if let Ok(mut busy) = BUSY_PROC.lock() {
-                    *busy = Some((*hit).clone());
+                    *busy = Some(hit.clone());
                 }
                 BUSY.store(true, Ordering::Relaxed);
             }

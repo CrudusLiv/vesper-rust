@@ -23,6 +23,8 @@ const MAX_BODY: usize = 1 << 20;
 pub enum Cmd {
     Input(String),
     Confirm(String, bool),
+    HideBar,
+    ExpandBar,
 }
 
 enum Hub {
@@ -163,6 +165,12 @@ fn handle(stream: TcpStream, shared: &Shared) {
             index(&shared.token).into_bytes(),
         );
     }
+    if request.path == "/bar" {
+        let page = std::fs::read_to_string(ui_dir().join("bar.html"))
+            .unwrap_or_else(|e| format!("bar.html missing: {e}"))
+            .replace("__VESPER_TOKEN__", &shared.token);
+        return respond(stream, 200, "text/html; charset=utf-8", page.into_bytes());
+    }
     if request.path == "/cmd/icon" {
         let target = request
             .query
@@ -263,7 +271,7 @@ fn upgrade(mut stream: TcpStream, request: &Request, shared: &Shared) {
     let _ = shared.hub.send(Hub::Client(Box::new(ws)));
 }
 
-fn ui_dir() -> PathBuf {
+pub fn ui_dir() -> PathBuf {
     let beside_exe = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|d| d.join("ui")))
@@ -338,6 +346,14 @@ fn route(request: &Request, shared: &Shared) -> (u16, Value) {
             }
             (shared.on_cmd)(Cmd::Input(text));
             (202, json!({}))
+        }
+        ("POST", "/cmd/bar/expand") => {
+            (shared.on_cmd)(Cmd::ExpandBar);
+            (200, json!({"ok": true}))
+        }
+        ("POST", "/cmd/bar/hide") => {
+            (shared.on_cmd)(Cmd::HideBar);
+            (200, json!({"ok": true}))
         }
         ("POST", "/cmd/confirm") => {
             let id = body["id"].as_str().unwrap_or("").to_string();
@@ -595,6 +611,7 @@ const SETTINGS_ALLOWED: &[&str] = &[
     "ui_confirm_yes_hotkey",
     "ui_confirm_no_hotkey",
     "ui_toggle_hotkey",
+    "quickbar_hotkey",
     "auto_update",
     "ui_render_mode",
     "ui_face_mode",

@@ -1,0 +1,35 @@
+# Roadmap: making Vesper feel like part of the OS
+
+Ticked items are done.
+
+## Tier 1: high daily value, low effort
+
+- [x] **Quick bar**: `ctrl+alt+space` by default, rebindable live in Settings → Keybinds, pops a Spotlight-style box; typed requests go to the brain, the reply shows below, Esc or clicking away closes it
+- [ ] **Selected-text actions**: hotkey copies the selection, asks Vesper to explain/rewrite/translate, pastes back
+- [x] **Timers and alarms**: `set_timer` (minutes or HH:MM), `list_timers`, `cancel_timer`; spoken when they go off
+- [x] **Windows notifications**: while the window is hidden, what Vesper says or posts also lands as a toast (setting `toasts_enabled`)
+- [ ] **System controls**: brightness, Wi-Fi/Bluetooth, battery, lock/sleep/restart (gated), empty bin
+- [ ] **More window control**: close app, snap left/right, minimise all, move to other monitor
+
+## Tier 2: proactive and contextual
+
+- [x] **Do Not Disturb awareness**: full-screen apps, games, presentations and Windows quiet time hold proactive speech (setting `dnd_fullscreen`). Windows 11 Focus sessions aren't detectable this way yet
+- [ ] **Modes and routines**: "work mode" / "wind down" open apps, set DND, brief
+- [ ] **Screen memory**: periodic OCR (Windows.Media.Ocr) into the existing memory search, opt-in
+- [ ] **Browser awareness**: current tab URL/title for "summarise this page"
+- [ ] **Downloads tidying**: move/rename new downloads after approval
+
+## Tier 3: bigger pieces
+
+- [ ] **Wake word** ("hey Vesper") alongside push-to-talk
+- [ ] **Phone bridge** (Discord/WhatsApp) for reminders and replies away from the PC
+- [ ] **Clipboard history by voice** (Win+V covers most of this; low priority)
+
+## Overhaul: conflicts and reliability
+
+- [x] **Ambient agent speaking its "nothing" replies** ("Nothing right now.", "(no output — nothing urgent)"): only an explicit `SAY:` line is spoken now; anything else is silence
+- [x] **Combo keybinds silently became one letter** (`ctrl+shift+v` bound plain `C`): all hotkeys except push-to-talk now accept combos, and the most specific binding wins
+- [ ] **Agent noise**: it looks on every Discord/Spotify switch (most of its looks) and on battery notices the heartbeat already announced; trim its triggers to things worth a look
+- [ ] **One voice**: heartbeat, agent, timers and chat replies all feed speech independently; route proactive speech through one gate (quiet hours, DND, cooldown, no repeats)
+- [ ] **Python-era leftovers**: ~90 references; e.g. if the old Python Vesper's port answers, the heartbeat goes completely silent
+- [ ] **Live keybinds**: only the quick bar rebinds without a restart; the rest need one

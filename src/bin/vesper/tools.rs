@@ -186,6 +186,25 @@ const SPECS: &[Spec] = &[
             ("limit", "integer", false),
         ],
     },
+    Spec {
+        name: "set_timer",
+        description: "Start a timer or alarm that Vesper says out loud when it goes off. Give minutes (\"in 10 minutes\", fractions ok) or at as HH:MM 24-hour local time (\"wake me at 7\"). label is what it's for.",
+        args: &[
+            ("minutes", "number", false),
+            ("at", "string", false),
+            ("label", "string", false),
+        ],
+    },
+    Spec {
+        name: "list_timers",
+        description: "List running timers and alarms with time left.",
+        args: &[],
+    },
+    Spec {
+        name: "cancel_timer",
+        description: "Cancel timers whose label contains `label`; an empty label cancels all of them.",
+        args: &[("label", "string", false)],
+    },
 ];
 
 pub fn list() -> Value {
@@ -355,6 +374,13 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<Str
                 limit(files::MAX_RESULTS),
             ))
         }
+        "set_timer" => crate::timers::set(
+            number(args, "minutes"),
+            text(args, "at"),
+            text(args, "label"),
+        ),
+        "list_timers" => Ok(crate::timers::list()),
+        "cancel_timer" => crate::timers::cancel(text(args, "label")),
         _ => unreachable!("every spec has a branch"),
     }
 }

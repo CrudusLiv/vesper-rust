@@ -12,6 +12,8 @@ pub fn load() -> Value {
             "delete_calendar_event"
         ],
         "pc_control_apps": {},
+        // Alt+Space is usually taken by Raycast or PowerToys Run.
+        "quickbar_hotkey": "ctrl+alt+space",
         "killswitch_voice_phrases": ["stand down", "pause yourself", "resume duties"],
         "filesearch_roots": [],
         "filesearch_denylist": [

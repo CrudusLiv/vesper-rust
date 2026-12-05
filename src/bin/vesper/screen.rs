@@ -28,34 +28,28 @@ pub enum ScreenOut {
 // Capture adds a screenshot, ask sends them all to the brain, copy puts the last answer on the
 // clipboard, dismiss clears. Keys come from Python's screen_read_*_hotkey settings.
 pub fn spawn(conf: &Value, out: impl Fn(ScreenOut) + Send + 'static) {
-    let key = |name: &str| {
-        conf[name]
-            .as_str()
-            .filter(|k| !k.is_empty())
-            .and_then(keys::vk)
-    };
-    let (capture, ask, copy, dismiss) = (
-        key("screen_read_capture_hotkey"),
-        key("screen_read_ask_hotkey"),
-        key("screen_read_copy_hotkey"),
-        key("screen_read_dismiss_hotkey"),
-    );
-    let codes: Vec<u32> = [capture, ask, copy, dismiss]
-        .into_iter()
-        .flatten()
-        .collect();
-    if codes.is_empty() {
+    let names: Vec<&str> = [
+        "screen_read_capture_hotkey",
+        "screen_read_ask_hotkey",
+        "screen_read_copy_hotkey",
+        "screen_read_dismiss_hotkey",
+    ]
+    .iter()
+    .map(|k| conf[*k].as_str().unwrap_or(""))
+    .collect();
+    if names.iter().all(|n| keys::combo(n).is_none()) {
         return;
     }
-    let presses = keys::watch(codes);
+    let presses = keys::watch_named(&names);
+    let (capture, ask, copy, dismiss) = (Some(0), Some(1), Some(2), Some(3));
     thread::spawn(move || {
         let mut shots: Vec<Vec<u8>> = Vec::new();
         let mut last = String::new();
-        for vk in presses {
+        for index in presses {
             if crate::config::paused() {
                 continue;
             }
-            let pressed = Some(vk);
+            let pressed = Some(index);
             if pressed == capture {
                 match screenshot_png() {
                     Ok(png) => {
