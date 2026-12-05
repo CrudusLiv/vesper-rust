@@ -102,7 +102,12 @@ fn cargo() -> PathBuf {
         .unwrap_or_else(|| "cargo".into())
 }
 
-// Commits upstream has that this checkout doesn't; Err when the checkout can't update itself.
+// The commit this exe was built from; empty if git wasn't available at build time.
+const BUILT_FROM: &str = env!("VESPER_COMMIT");
+
+// Commits upstream has that the running exe doesn't. Counting from the checkout's HEAD instead
+// said "up to date" whenever the folder had been pulled (or pushed from) but not rebuilt.
+// Err when the checkout can't update itself.
 fn behind() -> Result<u32, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     if !exe.starts_with(REPO) {
@@ -112,7 +117,12 @@ fn behind() -> Result<u32, String> {
         return Err("the source folder has uncommitted changes".into());
     }
     run("git", &["fetch", "--quiet"])?;
-    let count = run("git", &["rev-list", "--count", "HEAD..@{u}"])?;
+    let built = if BUILT_FROM.is_empty() {
+        "HEAD"
+    } else {
+        BUILT_FROM
+    };
+    let count = run("git", &["rev-list", "--count", &format!("{built}..@{{u}}")])?;
     count
         .parse()
         .map_err(|_| format!("unexpected git output: {count}"))
