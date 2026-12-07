@@ -271,12 +271,19 @@ fn upgrade(mut stream: TcpStream, request: &Request, shared: &Shared) {
     let _ = shared.hub.send(Hub::Client(Box::new(ws)));
 }
 
+// The source checkout's ui/ wins when it exists (a dev build, so edits show without a rebuild);
+// installed copies don't have that folder and use the one shipped beside the exe.
 pub fn ui_dir() -> PathBuf {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
     let beside_exe = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|d| d.join("ui")))
         .filter(|d| d.is_dir());
-    beside_exe.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("ui"))
+    if source.is_dir() {
+        source
+    } else {
+        beside_exe.unwrap_or(source)
+    }
 }
 
 fn static_file(rel: &str) -> Option<(Vec<u8>, &'static str)> {

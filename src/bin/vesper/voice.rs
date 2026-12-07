@@ -49,41 +49,54 @@ fn run(model: &Path, send: &dyn Fn(VoiceEvent)) -> Result<(), String> {
     whisper_rs::install_logging_hooks();
     let ctx = WhisperContext::new_with_params(model, WhisperContextParameters::default())
         .map_err(|e| format!("loading {}: {e}", model.display()))?;
+
+    // The talk key is swallowed by the keyboard hook, so this loop must outlive a bad press
+    // (a headset unplugged, the default mic changed): report it and wait for the next one.
+    loop {
+        wait_for_key(true);
+        if let Err(e) = listen_once(&ctx, send) {
+            crate::logfile::line(&format!("voice: {e}"));
+            send(VoiceEvent::Error(format!("voice: {e}")));
+            wait_for_key(false);
+        }
+    }
+}
+
+// One press: record while the talk key is held, then transcribe. The mic is looked up per press,
+// so a changed default device is picked up without a restart.
+fn listen_once(ctx: &WhisperContext, send: &dyn Fn(VoiceEvent)) -> Result<(), String> {
     let mic = cpal::default_host()
         .default_input_device()
         .ok_or("no microphone found")?;
     let config = mic.default_input_config().map_err(|e| e.to_string())?;
     let (channels, rate) = (config.channels(), config.sample_rate());
+    send(VoiceEvent::Listening);
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&recorded);
+    let stream = mic
+        .build_input_stream(
+            config.config(),
+            move |data: &[f32], _: &_| {
+                let peak = data.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                LEVEL.store(peak.to_bits(), Ordering::Relaxed);
+                sink.lock().unwrap().extend_from_slice(data);
+            },
+            |_| {},
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    wait_for_key(false);
+    drop(stream);
 
-    loop {
-        wait_for_key(true);
-        send(VoiceEvent::Listening);
-        let recorded = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&recorded);
-        let stream = mic
-            .build_input_stream(
-                config.config(),
-                move |data: &[f32], _: &_| {
-                    let peak = data.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-                    LEVEL.store(peak.to_bits(), Ordering::Relaxed);
-                    sink.lock().unwrap().extend_from_slice(data);
-                },
-                |_| {},
-                None,
-            )
-            .map_err(|e| e.to_string())?;
-        stream.play().map_err(|e| e.to_string())?;
-        wait_for_key(false);
-        drop(stream);
-
-        let audio = to_mono_16k(&recorded.lock().unwrap(), channels, rate);
-        if audio.len() < MIN_SAMPLES {
-            send(VoiceEvent::Heard(String::new()));
-            continue;
-        }
-        send(VoiceEvent::Transcribing);
-        send(VoiceEvent::Heard(transcribe(&ctx, &audio)?));
+    let audio = to_mono_16k(&recorded.lock().unwrap(), channels, rate);
+    if audio.len() < MIN_SAMPLES {
+        send(VoiceEvent::Heard(String::new()));
+        return Ok(());
     }
+    send(VoiceEvent::Transcribing);
+    send(VoiceEvent::Heard(transcribe(ctx, &audio)?));
+    Ok(())
 }
 
 fn transcribe(ctx: &WhisperContext, audio: &[f32]) -> Result<String, String> {

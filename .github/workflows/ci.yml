@@ -22,8 +22,9 @@ jobs:
       - run: cargo clippy --release --all-targets -- -D warnings
       - run: cargo test --release
 
-  # Every green main build becomes the "latest" release; Vesper's updater downloads its vesper.exe
-  # when the release's commit matches the one it just pulled.
+  # Every green main build becomes the "latest" release: VesperSetup.exe for new installs,
+  # vesper.zip (exe + ui/) for Vesper's updater, and a bare vesper.exe that builds from before
+  # the zip existed still download.
   release:
     needs: check
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -38,8 +39,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --bin vesper
+      - name: Package
+        run: |
+          choco install innosetup -y --no-progress
+          New-Item dist -ItemType Directory
+          Copy-Item target\release\vesper.exe dist\
+          Copy-Item ui dist\ui -Recurse
+          Push-Location dist
+          7z a -tzip ..\vesper.zip vesper.exe ui
+          Pop-Location
+          $version = $env:GITHUB_SHA.Substring(0, 7)
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" "/DSourceDir=$PWD\dist" installer\vesper.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - shell: bash
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest target/release/vesper.exe --target "$GITHUB_SHA" \
-            --title "Latest build (${GITHUB_SHA::7})" --notes "Built from $GITHUB_SHA." --latest
+          gh release create latest installer/Output/VesperSetup.exe vesper.zip target/release/vesper.exe \
+            --target "$GITHUB_SHA" --title "Latest build (${GITHUB_SHA::7})" \
+            --notes "Built from $GITHUB_SHA. Run VesperSetup.exe to install." --latest

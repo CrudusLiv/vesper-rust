@@ -25,6 +25,14 @@ Ticked items are done.
 - [ ] **Phone bridge** (Discord/WhatsApp) for reminders and replies away from the PC
 - [ ] **Clipboard history by voice** (Win+V covers most of this; low priority)
 
+## Distribution and independence
+
+- [x] **Installer**: CI builds `VesperSetup.exe` (Inno Setup, per-user) on every green main build and attaches it to the `latest` release
+- [x] **Updater without git/cargo**: downloads `vesper.zip` (exe + ui) from the `latest` release, so installed copies update
+- [x] **Licence and README**: MIT, README covers install, updates, quick bar and DND
+- [ ] **App icon**: drop `assets/vesper.ico` in; build.rs embeds it in the exe and the installer picks it up (window and tray icons still use the generated orb)
+- [ ] **Own brain, no Claude subscription**: ideally a local model (offline/private) behind the same tools; needs our own tool-calling loop in place of the `claude` CLI
+
 ## Overhaul: conflicts and reliability
 
 - [x] **Ambient agent speaking its "nothing" replies** ("Nothing right now.", "(no output — nothing urgent)"): only an explicit `SAY:` line is spoken now; anything else is silence

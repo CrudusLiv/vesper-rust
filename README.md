@@ -38,7 +38,7 @@ process, no Python runtime for the core, ~13k lines across 34 modules, with 80+ 
 | **Speaking capsule** | A small always-on-top popup that shows what Vesper is saying while the main window is hidden |
 | **Tray** | Show, pause, update, Start with Windows, quit |
 | **Quick bar** | `Ctrl+Alt+Space` (rebind in Settings → Keybinds) opens a Spotlight-style box: type a request, read the reply, Esc to close |
-| **Notifications** | While the window is hidden, briefings, nudges and timers also land as Windows toasts |
+| **Notifications** | While the window is hidden, briefings, nudges and timers also land as Windows toasts; proactive speech is held while a full-screen app, game or presentation is up |
 | **Hotkeys** | Push-to-talk, show/hide, screen-read capture/ask/copy/dismiss, all rebindable in Settings |
 
 ## Architecture
@@ -110,14 +110,24 @@ flowchart LR
 
 ## Getting started
 
-### Requirements
+### Install
 
-- Windows 10/11
-- [Rust](https://rustup.rs) (stable)
-- [LLVM](https://github.com/llvm/llvm-project/releases) (for whisper-rs bindgen) and CMake
-- [Claude Code](https://claude.com/claude-code) (`claude` on PATH)
+1. Install [Claude Code](https://claude.com/claude-code) and sign in, so `claude` is on your
+   PATH. It's Vesper's brain for now.
+2. Download **[VesperSetup.exe](https://github.com/CrudusLiv/vesper-rust/releases/latest/download/VesperSetup.exe)**
+   from the latest release and run it. It installs for your user only (no admin prompt) into
+   `%LOCALAPPDATA%\Programs\Vesper`.
+3. The installer isn't code-signed, so Windows SmartScreen may warn: choose **More info → Run
+   anyway**.
 
-### Build and run
+Vesper then keeps itself up to date. Voice and the other optional pieces below need their models
+and accounts added once; Vesper tells you at startup which are missing.
+
+### Build from source
+
+Needs Windows 10/11, [Rust](https://rustup.rs) (stable), and
+[LLVM](https://github.com/llvm/llvm-project/releases) (for whisper-rs bindgen) plus CMake, as well
+as Claude Code as above.
 
 ```powershell
 git clone https://github.com/CrudusLiv/vesper-rust
@@ -145,8 +155,10 @@ and Vesper tells you at startup.
 ## Updates and reliability
 
 - **Self-update:** tray → **Update Vesper**, or automatically every 6 hours (`auto_update`).
-  Vesper pulls `main`, downloads the CI-built exe for exactly that commit (compiling locally only
-  if CI hasn't finished yet), and restarts once you've been away for five minutes.
+  CI publishes every green `main` build as the `latest` release. Vesper compares that release's
+  commit with the one it was built from, downloads the new exe and UI files, swaps them in, and
+  restarts once you've been away for five minutes. It needs no git or Rust toolchain, so it works
+  the same for installed copies and source builds (a build ahead of GitHub is left alone).
 - **Crash recovery:** a tiny supervisor relaunches Vesper if it crashes, and gives up after five
   crashes in ten minutes rather than looping.
 - **Logs:** problems, notices and panics go to `%APPDATA%\Vesper\vesper.log` (rolled at 1 MB).
@@ -171,6 +183,11 @@ cargo clippy --release --all-targets -- -D warnings
 cargo test --release                 # fast unit tests
 cargo test --release -- --ignored    # slow ones that load real models
 ```
+
+## Roadmap
+
+What's done and what's next is tracked in [ROADMAP.md](ROADMAP.md). The longer-term goal is a
+brain that runs offline, so Vesper no longer depends on a Claude subscription.
 
 ## Privacy
 
