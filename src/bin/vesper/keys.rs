@@ -2,13 +2,16 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
+use std::time::Duration;
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, keybd_event,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, MSG, SetWindowsHookExW,
-    WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
+    CallNextHookEx, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG,
+    SetWindowsHookExW, WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
 };
 
 pub static PTT_DOWN: AtomicBool = AtomicBool::new(false);
@@ -158,13 +161,46 @@ pub fn vk(name: &str) -> Option<u32> {
     (chars.next().is_none() && c.is_ascii_alphanumeric()).then(|| c.to_ascii_uppercase() as u32)
 }
 
+// Held this long, the talk key is talking; released sooner, it was a tap and types its character.
+const HOLD: Duration = Duration::from_millis(180);
+static PTT_HELD: AtomicBool = AtomicBool::new(false);
+static PTT_PRESS: AtomicU32 = AtomicU32::new(0);
+
+// A talk-key press or release (auto-repeat included). Returns true when a release was a tap, which
+// the caller types for the user since the key itself is swallowed.
+fn talk_key(down: bool) -> bool {
+    if down {
+        if !PTT_HELD.swap(true, Ordering::Relaxed) {
+            let press = PTT_PRESS.fetch_add(1, Ordering::Relaxed) + 1;
+            thread::spawn(move || {
+                thread::sleep(HOLD);
+                if PTT_HELD.load(Ordering::Relaxed) && PTT_PRESS.load(Ordering::Relaxed) == press {
+                    PTT_DOWN.store(true, Ordering::Relaxed);
+                }
+            });
+        }
+        return false;
+    }
+    PTT_HELD.store(false, Ordering::Relaxed);
+    !PTT_DOWN.swap(false, Ordering::Relaxed)
+}
+
 unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let event = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         if event.vkCode == PTT_VK.load(Ordering::Relaxed) {
+            // The replayed tap below comes back through here and must reach the app.
+            if event.flags.0 & LLKHF_INJECTED.0 != 0 {
+                return unsafe { CallNextHookEx(None, code, wparam, lparam) };
+            }
             let down = wparam.0 as u32 == WM_KEYDOWN || wparam.0 as u32 == WM_SYSKEYDOWN;
-            PTT_DOWN.store(down, Ordering::Relaxed);
-            // Swallowed: holding the talk key doesn't type into the focused app.
+            if talk_key(down) {
+                let key = event.vkCode as u8;
+                thread::spawn(move || unsafe {
+                    keybd_event(key, 0, KEYBD_EVENT_FLAGS(0), 0);
+                    keybd_event(key, 0, KEYEVENTF_KEYUP, 0);
+                });
+            }
             return LRESULT(1);
         }
         let down = wparam.0 as u32 == WM_KEYDOWN || wparam.0 as u32 == WM_SYSKEYDOWN;
@@ -214,6 +250,20 @@ pub fn start(ptt_key: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tapping_the_talk_key_types_it_and_holding_talks() {
+        // A tap: released before HOLD, so it never counted as talking.
+        assert!(!talk_key(true));
+        assert!(talk_key(false));
+        assert!(!PTT_DOWN.load(Ordering::Relaxed));
+        // A hold: talking once HOLD has passed, and the release isn't replayed as a tap.
+        assert!(!talk_key(true));
+        thread::sleep(HOLD + Duration::from_millis(120));
+        assert!(PTT_DOWN.load(Ordering::Relaxed));
+        assert!(!talk_key(false));
+        assert!(!PTT_DOWN.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn key_names_match_python() {
