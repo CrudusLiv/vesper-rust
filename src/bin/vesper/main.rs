@@ -871,7 +871,10 @@ impl eframe::App for App {
         for selection in self.grabbed.try_iter().collect::<Vec<_>>() {
             match (selection, &self.bar) {
                 (Some(text), Some(bar)) => bar.show(Some(&text)),
-                (None, _) => self.show(Who::System, "nothing selected to act on".into()),
+                (None, _) => toast::show(
+                    "Vesper",
+                    "Couldn't copy a selection. Select some text first.",
+                ),
                 _ => {}
             }
         }

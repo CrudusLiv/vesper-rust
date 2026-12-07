@@ -186,25 +186,35 @@ impl Bar {
 }
 
 const VK_CONTROL: u8 = 0x11;
+const VK_UNASSIGNED: u8 = 0xE8;
 
 // Copies what's selected in the focused app and puts the clipboard back as it was (text only: an
 // image on the clipboard doesn't survive). None when nothing was selected.
 pub fn grab_selection() -> Option<String> {
-    // The hotkey's own modifiers are still down, and Ctrl+Alt+E would turn the Ctrl+C into
-    // Ctrl+Alt+C, so wait for them to come up.
+    // The hotkey's own key was swallowed, so the app only saw Ctrl+Alt go down and up: a bare Alt
+    // tap, which opens its menu bar and eats the Ctrl+C below. An unassigned key in between (the
+    // trick AutoHotkey uses) tells it the Alt was part of a combo.
+    crate::pc::chord(&[VK_UNASSIGNED]);
+    // Ctrl+Alt+E would also turn the Ctrl+C into Ctrl+Alt+C, so wait for the modifiers to come up.
     let down = |vk: i32| unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000 != 0;
     let started = Instant::now();
     while [0x10, 0x11, 0x12, 0x5B, 0x5C].iter().any(|&k| down(k))
-        && started.elapsed() < Duration::from_secs(1)
+        && started.elapsed() < Duration::from_secs(2)
     {
         thread::sleep(Duration::from_millis(20));
     }
-    let mut clipboard = arboard::Clipboard::new().ok()?;
+    let mut clipboard = match arboard::Clipboard::new() {
+        Ok(clipboard) => clipboard,
+        Err(e) => {
+            crate::logfile::line(&format!("selection: clipboard unavailable: {e}"));
+            return None;
+        }
+    };
     let before = clipboard.get_text().ok();
     let _ = clipboard.clear();
     crate::pc::chord(&[VK_CONTROL, b'C']);
     let mut selected = None;
-    for _ in 0..15 {
+    for _ in 0..30 {
         thread::sleep(Duration::from_millis(20));
         if let Ok(text) = clipboard.get_text()
             && !text.trim().is_empty()
@@ -216,6 +226,12 @@ pub fn grab_selection() -> Option<String> {
     match before {
         Some(text) => drop(clipboard.set_text(text)),
         None => drop(clipboard.clear()),
+    }
+    if selected.is_none() {
+        crate::logfile::line(&format!(
+            "selection: Ctrl+C copied nothing (modifiers still down: {})",
+            [0x10, 0x11, 0x12, 0x5B, 0x5C].iter().any(|&k| down(k))
+        ));
     }
     selected
 }
