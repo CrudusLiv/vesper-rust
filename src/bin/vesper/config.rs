@@ -14,6 +14,7 @@ pub fn load() -> Value {
         "pc_control_apps": {},
         // Alt+Space is usually taken by Raycast or PowerToys Run.
         "quickbar_hotkey": "ctrl+alt+space",
+        "selection_hotkey": "ctrl+alt+e",
         "killswitch_voice_phrases": ["stand down", "pause yourself", "resume duties"],
         "filesearch_roots": [],
         "filesearch_denylist": [

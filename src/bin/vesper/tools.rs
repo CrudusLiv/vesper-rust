@@ -125,6 +125,46 @@ const SPECS: &[Spec] = &[
         args: &[("name", "string", true)],
     },
     Spec {
+        name: "window_action",
+        description: "Move or resize a window found by part of its title. action is one of minimize, maximize, restore, snap_left, snap_right, monitor_left, monitor_right (move to the monitor on that side).",
+        args: &[("name", "string", true), ("action", "string", true)],
+    },
+    Spec {
+        name: "close_window",
+        description: "Ask a window to close, found by part of its title. Requires user confirmation.",
+        args: &[("name", "string", true)],
+    },
+    Spec {
+        name: "minimize_all",
+        description: "Show the desktop (minimise every window); calling it again brings them back.",
+        args: &[],
+    },
+    Spec {
+        name: "battery_status",
+        description: "Battery percentage and whether the PC is plugged in.",
+        args: &[],
+    },
+    Spec {
+        name: "set_brightness",
+        description: "Set the built-in display's brightness to an absolute percentage (0-100). Laptops only.",
+        args: &[("level", "integer", true)],
+    },
+    Spec {
+        name: "lock_pc",
+        description: "Lock the PC (Windows sign-in screen).",
+        args: &[],
+    },
+    Spec {
+        name: "power_action",
+        description: "Sleep, restart or shut down the PC. action is one of sleep, restart, shutdown, cancel. Restart and shutdown wait 30 seconds; cancel stops them. Requires user confirmation.",
+        args: &[("action", "string", true)],
+    },
+    Spec {
+        name: "empty_recycle_bin",
+        description: "Permanently empty the Recycle Bin. Requires user confirmation.",
+        args: &[],
+    },
+    Spec {
         name: "upcoming_events",
         description: "Fetch upcoming Google Calendar events.",
         args: &[("days", "integer", false)],
@@ -256,6 +296,10 @@ pub const AGENT_SAFE: &[&str] = &[
     "search_files",
 ];
 
+// Asks every time, whatever config.json's requires_confirmation list says (it replaces the
+// defaults wholesale, so a user's own list would silently drop these).
+const ALWAYS_ASK: &[&str] = &["close_window", "power_action", "empty_recycle_bin"];
+
 pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<String, String> {
     let spec = SPECS
         .iter()
@@ -271,7 +315,8 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<Str
             return Err(format!("missing argument: {arg}"));
         }
     }
-    let gated = (ctx.agent && !AGENT_SAFE.contains(&name))
+    let gated = ALWAYS_ASK.contains(&name)
+        || (ctx.agent && !AGENT_SAFE.contains(&name))
         || ctx.conf["requires_confirmation"]
             .as_array()
             .is_some_and(|names| names.iter().any(|n| n == name));
@@ -360,6 +405,14 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<Str
         "launch_app" => Ok(pc::launch_app(&ctx.conf, text(args, "name"))),
         "list_windows" => Ok(pc::list_windows()),
         "focus_window" => pc::focus_window(text(args, "name")),
+        "window_action" => pc::window_action(text(args, "name"), text(args, "action")),
+        "close_window" => pc::close_window(text(args, "name")),
+        "minimize_all" => Ok(pc::minimize_all()),
+        "battery_status" => Ok(pc::battery_status()),
+        "set_brightness" => pc::set_brightness(number(args, "level").unwrap_or_default() as i64),
+        "lock_pc" => pc::lock_pc(),
+        "power_action" => pc::power_action(text(args, "action")),
+        "empty_recycle_bin" => pc::empty_recycle_bin(),
         "find_files" => Ok(files::find_files(
             &ctx.conf,
             text(args, "name_glob"),
@@ -452,6 +505,31 @@ mod tests {
             AGENT_SAFE
                 .iter()
                 .all(|s| SPECS.iter().any(|spec| spec.name == *s))
+        );
+    }
+
+    #[test]
+    fn dangerous_pc_tools_ask_even_when_config_forgets_them() {
+        let deny = |_: &str, _: &Value| Err("denied".to_string());
+        let c = ctx(None);
+        for (name, args) in [
+            ("power_action", json!({"action": "shutdown"})),
+            ("close_window", json!({"name": "x"})),
+            ("empty_recycle_bin", json!({})),
+        ] {
+            assert_eq!(call(name, &args, &c, &deny), Err("denied".into()), "{name}");
+        }
+        assert!(
+            ALWAYS_ASK
+                .iter()
+                .all(|n| SPECS.iter().any(|s| s.name == *n))
+        );
+        // Bad actions are refused without touching the PC.
+        let allow = |_: &str, _: &Value| Ok(());
+        assert!(
+            call("power_action", &json!({"action": "explode"}), &c, &allow)
+                .unwrap_err()
+                .starts_with("unknown power action")
         );
     }
 

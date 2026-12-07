@@ -110,6 +110,11 @@ struct App {
     // The quick bar's hotkey slot and presses, and the key name it's bound to now.
     bar_presses: Option<(usize, Receiver<()>)>,
     bar_key: Option<String>,
+    // The same for the act-on-selected-text hotkey; its copied text comes back on `grabbed`.
+    sel_presses: Option<(usize, Receiver<()>)>,
+    sel_key: Option<String>,
+    grab_tx: Sender<Option<String>>,
+    grabbed: Receiver<Option<String>>,
     unprompted: Vec<String>,
     facts: Sender<String>,
     queued: VecDeque<String>,
@@ -373,8 +378,8 @@ impl App {
                 .map_err(|e| log.push((Who::System, format!("quick bar unavailable: {e}"))))
                 .ok()
         });
-        // Registered unbound, then bound by sync_bar_key, which also picks up rebinds from Settings.
-        let bar_presses = bar.is_some().then(|| {
+        // Registered unbound, then bound by sync_bar_keys, which also picks up rebinds from Settings.
+        let hotkey = || {
             let (slot, presses) = keys::watch_combo(0, Vec::new());
             let (tx, rx) = mpsc::channel();
             let ctx = cc.egui_ctx.clone();
@@ -385,7 +390,10 @@ impl App {
                 }
             });
             (slot, rx)
-        });
+        };
+        let bar_presses = bar.is_some().then(hotkey);
+        let sel_presses = bar.is_some().then(hotkey);
+        let (grab_tx, grabbed) = mpsc::channel();
 
         for (_, problem) in &log {
             logfile::line(problem);
@@ -395,6 +403,10 @@ impl App {
             bar,
             bar_presses,
             bar_key: None,
+            sel_presses,
+            sel_key: None,
+            grab_tx,
+            grabbed,
             unprompted: Vec::new(),
             facts,
             queued: VecDeque::new(),
@@ -532,28 +544,43 @@ impl App {
         }
     }
 
-    // Settings can rebind the quick bar any time; the new key works without a restart.
-    fn sync_bar_key(&mut self) {
-        let Some((slot, _)) = &self.bar_presses else {
-            return;
-        };
-        let key = config::load()["quickbar_hotkey"]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
-        if self.bar_key.as_ref() == Some(&key) {
-            return;
-        }
-        match keys::combo(&key) {
-            Some((mods, code)) => keys::rebind(*slot, mods, vec![code]),
-            None => {
-                keys::rebind(*slot, 0, Vec::new());
-                if !key.is_empty() {
-                    self.show(Who::System, format!("unknown quick bar key {key:?}"));
+    // Settings can rebind the bar's hotkeys any time; the new keys work without a restart.
+    fn sync_bar_keys(&mut self) {
+        let conf = config::load();
+        let mut problems = Vec::new();
+        for (slot, setting, bound, label) in [
+            (
+                self.bar_presses.as_ref().map(|p| p.0),
+                "quickbar_hotkey",
+                &mut self.bar_key,
+                "quick bar",
+            ),
+            (
+                self.sel_presses.as_ref().map(|p| p.0),
+                "selection_hotkey",
+                &mut self.sel_key,
+                "selected-text",
+            ),
+        ] {
+            let Some(slot) = slot else { continue };
+            let key = conf[setting].as_str().unwrap_or("").to_string();
+            if bound.as_ref() == Some(&key) {
+                continue;
+            }
+            match keys::combo(&key) {
+                Some((mods, code)) => keys::rebind(slot, mods, vec![code]),
+                None => {
+                    keys::rebind(slot, 0, Vec::new());
+                    if !key.is_empty() {
+                        problems.push(format!("unknown {label} key {key:?}"));
+                    }
                 }
             }
+            *bound = Some(key);
         }
-        self.bar_key = Some(key);
+        for problem in problems {
+            self.show(Who::System, problem);
+        }
     }
 
     fn tool_done(&mut self) {
@@ -817,13 +844,36 @@ impl eframe::App for App {
             }
         }
 
-        self.sync_bar_key();
+        self.sync_bar_keys();
         let bar_pressed = self
             .bar_presses
             .as_ref()
             .is_some_and(|(_, rx)| rx.try_iter().count() % 2 == 1);
         if let (true, Some(bar)) = (bar_pressed, &self.bar) {
             bar.toggle();
+        }
+        let sel_pressed = self
+            .sel_presses
+            .as_ref()
+            .is_some_and(|(_, rx)| rx.try_iter().count() % 2 == 1);
+        if let (true, Some(bar)) = (sel_pressed, &self.bar) {
+            if bar.is_visible() {
+                bar.hide();
+            } else {
+                // Copying waits on the clipboard, so it runs off the UI thread.
+                let (tx, ctx) = (self.grab_tx.clone(), ctx.clone());
+                thread::spawn(move || {
+                    let _ = tx.send(bar::grab_selection());
+                    ctx.request_repaint();
+                });
+            }
+        }
+        for selection in self.grabbed.try_iter().collect::<Vec<_>>() {
+            match (selection, &self.bar) {
+                (Some(text), Some(bar)) => bar.show(Some(&text)),
+                (None, _) => self.show(Who::System, "nothing selected to act on".into()),
+                _ => {}
+            }
         }
 
         let commands: Vec<server::Cmd> = self.commands.try_iter().collect();
@@ -843,6 +893,12 @@ impl eframe::App for App {
                 server::Cmd::ExpandBar => {
                     if let Some(bar) = &self.bar {
                         bar.expand();
+                    }
+                }
+                server::Cmd::BarPaste(text, replace) => {
+                    let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(text));
+                    if let (true, Some(bar)) = (replace, &self.bar) {
+                        bar.paste_back();
                     }
                 }
                 server::Cmd::Confirm(id, approve) => {

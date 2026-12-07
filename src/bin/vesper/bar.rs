@@ -1,6 +1,10 @@
 // The quick bar: a Spotlight-style box on a global hotkey. Typed requests go to the brain like the
-// chat box; the bar grows to show the reply and hides when it loses focus or on Esc.
+// chat box; the bar grows to show the reply and hides when it loses focus or on Esc. A second
+// hotkey opens it holding the text selected in the focused app, to rewrite, translate or explain.
+use std::cell::Cell;
 use std::ffi::c_void;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -10,7 +14,7 @@ use windows::Win32::Graphics::Gdi::CreateSolidBrush;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CreateWindowExW, DefWindowProcW, GetForegroundWindow, GetSystemMetrics,
     GetWindowThreadProcessId, HWND_TOPMOST, IsWindowVisible, RegisterClassW, SM_CXSCREEN,
@@ -28,6 +32,8 @@ const EXPANDED: i32 = 320;
 pub struct Bar {
     hwnd: isize,
     webview: wry::WebView,
+    // The window that had focus when the bar opened, where "replace selection" pastes.
+    previous: Cell<isize>,
 }
 
 // Clicking anywhere else closes the bar, like Spotlight.
@@ -91,6 +97,7 @@ impl Bar {
         Ok(Bar {
             hwnd: handle.0,
             webview,
+            previous: Cell::new(0),
         })
     }
 
@@ -116,17 +123,31 @@ impl Bar {
         });
     }
 
+    pub fn is_visible(&self) -> bool {
+        unsafe { IsWindowVisible(self.hwnd()) }.as_bool()
+    }
+
     pub fn toggle(&self) {
-        if unsafe { IsWindowVisible(self.hwnd()) }.as_bool() {
+        if self.is_visible() {
             return self.hide();
         }
+        self.show(None);
+    }
+
+    // With a selection, the bar opens already holding it, waiting for what to do with it.
+    pub fn show(&self, selection: Option<&str>) {
         self.resize(COLLAPSED);
         let _ = self.webview.evaluate_script("resetBar()");
+        if let Some(text) = selection {
+            let js = format!("setSelection({})", serde_json::Value::from(text));
+            let _ = self.webview.evaluate_script(&js);
+        }
         unsafe {
             let _ = ShowWindow(self.hwnd(), SW_SHOW);
             // Windows refuses SetForegroundWindow to a background app; sharing input state with
             // the window that has focus for a moment lets the bar take it (as Raycast does).
             let front = GetForegroundWindow();
+            self.previous.set(front.0 as isize);
             let theirs = GetWindowThreadProcessId(front, None);
             let ours = GetCurrentThreadId();
             let attached =
@@ -151,4 +172,50 @@ impl Bar {
             let _ = ShowWindow(self.hwnd(), SW_HIDE);
         }
     }
+
+    // Gives focus back to the app the bar was opened over and pastes the clipboard there.
+    pub fn paste_back(&self) {
+        self.hide();
+        let previous = self.previous.get();
+        thread::spawn(move || {
+            let _ = unsafe { SetForegroundWindow(HWND(previous as *mut c_void)) };
+            thread::sleep(Duration::from_millis(200));
+            crate::pc::chord(&[VK_CONTROL, b'V']);
+        });
+    }
+}
+
+const VK_CONTROL: u8 = 0x11;
+
+// Copies what's selected in the focused app and puts the clipboard back as it was (text only: an
+// image on the clipboard doesn't survive). None when nothing was selected.
+pub fn grab_selection() -> Option<String> {
+    // The hotkey's own modifiers are still down, and Ctrl+Alt+E would turn the Ctrl+C into
+    // Ctrl+Alt+C, so wait for them to come up.
+    let down = |vk: i32| unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000 != 0;
+    let started = Instant::now();
+    while [0x10, 0x11, 0x12, 0x5B, 0x5C].iter().any(|&k| down(k))
+        && started.elapsed() < Duration::from_secs(1)
+    {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    let before = clipboard.get_text().ok();
+    let _ = clipboard.clear();
+    crate::pc::chord(&[VK_CONTROL, b'C']);
+    let mut selected = None;
+    for _ in 0..15 {
+        thread::sleep(Duration::from_millis(20));
+        if let Ok(text) = clipboard.get_text()
+            && !text.trim().is_empty()
+        {
+            selected = Some(text);
+            break;
+        }
+    }
+    match before {
+        Some(text) => drop(clipboard.set_text(text)),
+        None => drop(clipboard.clear()),
+    }
+    selected
 }

@@ -5,11 +5,11 @@ Ticked items are done.
 ## Tier 1: high daily value, low effort
 
 - [x] **Quick bar**: `ctrl+alt+space` by default, rebindable live in Settings → Keybinds, pops a Spotlight-style box; typed requests go to the brain, the reply shows below, Esc or clicking away closes it
-- [ ] **Selected-text actions**: hotkey copies the selection, asks Vesper to explain/rewrite/translate, pastes back
+- [x] **Selected-text actions**: `ctrl+alt+e` (rebindable) copies the selection into the quick bar; say what to do with it, then **Replace selection** pastes the reply back or **Copy** keeps it
 - [x] **Timers and alarms**: `set_timer` (minutes or HH:MM), `list_timers`, `cancel_timer`; spoken when they go off
 - [x] **Windows notifications**: while the window is hidden, what Vesper says or posts also lands as a toast (setting `toasts_enabled`)
-- [ ] **System controls**: brightness, Wi-Fi/Bluetooth, battery, lock/sleep/restart (gated), empty bin
-- [ ] **More window control**: close app, snap left/right, minimise all, move to other monitor
+- [x] **System controls**: `set_brightness` (built-in display), `battery_status`, `lock_pc`, `power_action` (sleep/restart/shutdown/cancel, always asks), `empty_recycle_bin` (always asks). Wi-Fi/Bluetooth toggles skipped: they need admin rights or a heavy WinRT dance
+- [x] **More window control**: `window_action` (minimise, maximise, restore, snap left/right, move to the monitor on either side), `close_window` (always asks), `minimize_all`
 
 ## Tier 2: proactive and contextual
 

@@ -25,6 +25,8 @@ pub enum Cmd {
     Confirm(String, bool),
     HideBar,
     ExpandBar,
+    // Put this text on the clipboard; with `true`, also paste it over the selection it came from.
+    BarPaste(String, bool),
 }
 
 enum Hub {
@@ -358,6 +360,17 @@ fn route(request: &Request, shared: &Shared) -> (u16, Value) {
             (shared.on_cmd)(Cmd::ExpandBar);
             (200, json!({"ok": true}))
         }
+        ("POST", "/cmd/bar/paste") => {
+            let text = body["text"].as_str().unwrap_or("").to_string();
+            if text.is_empty() {
+                return (400, json!({"error": "empty text"}));
+            }
+            (shared.on_cmd)(Cmd::BarPaste(
+                text,
+                body["replace"].as_bool().unwrap_or(false),
+            ));
+            (200, json!({"ok": true}))
+        }
         ("POST", "/cmd/bar/hide") => {
             (shared.on_cmd)(Cmd::HideBar);
             (200, json!({"ok": true}))
@@ -619,6 +632,7 @@ const SETTINGS_ALLOWED: &[&str] = &[
     "ui_confirm_no_hotkey",
     "ui_toggle_hotkey",
     "quickbar_hotkey",
+    "selection_hotkey",
     "auto_update",
     "ui_render_mode",
     "ui_face_mode",

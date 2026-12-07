@@ -1,8 +1,10 @@
 use std::os::windows::process::CommandExt;
 use std::process::Command;
+use std::thread;
+use std::time::Duration;
 
 use serde_json::Value;
-use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
 use windows::Win32::System::Com::{
@@ -11,8 +13,13 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, keybd_event,
 };
+use windows::Win32::UI::Shell::{
+    SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHEmptyRecycleBinW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowTextW, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    EnumWindows, GetForegroundWindow, GetWindowTextW, IsWindowVisible, PostMessageW,
+    SHOW_WINDOW_CMD, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    WM_CLOSE,
 };
 use windows::core::BOOL;
 
@@ -119,17 +126,183 @@ pub fn list_windows() -> String {
     }
 }
 
-pub fn focus_window(needle: &str) -> Result<String, String> {
+fn find_window(needle: &str) -> Result<(HWND, String), String> {
     let needle = needle.to_lowercase();
-    let (hwnd, title) = visible_windows()
+    visible_windows()
         .into_iter()
         .find(|(_, t)| t.to_lowercase().contains(&needle))
-        .ok_or_else(|| format!("no visible window matching '{needle}'"))?;
-    unsafe {
-        let _ = ShowWindow(hwnd, SW_RESTORE);
-        let _ = SetForegroundWindow(hwnd);
-    }
+        .ok_or_else(|| format!("no visible window matching '{needle}'"))
+}
+
+fn show(hwnd: HWND, cmd: SHOW_WINDOW_CMD) {
+    let _ = unsafe { ShowWindow(hwnd, cmd) };
+}
+
+pub fn focus_window(needle: &str) -> Result<String, String> {
+    let (hwnd, title) = find_window(needle)?;
+    show(hwnd, SW_RESTORE);
+    let _ = unsafe { SetForegroundWindow(hwnd) };
     Ok(format!("focused: {title}"))
+}
+
+const VK_LWIN: u8 = 0x5B;
+const VK_SHIFT: u8 = 0x10;
+const VK_LEFT: u8 = 0x25;
+const VK_RIGHT: u8 = 0x27;
+
+// Holds the keys down in order, then releases them in reverse.
+pub fn chord(keys: &[u8]) {
+    unsafe {
+        for &k in keys {
+            keybd_event(k, 0, KEYBD_EVENT_FLAGS(0), 0);
+        }
+        for &k in keys.iter().rev() {
+            keybd_event(k, 0, KEYEVENTF_KEYUP, 0);
+        }
+    }
+}
+
+// Windows' own shortcuts do the geometry (snap layouts, other monitors, DPI), so those actions
+// focus the window and press them. That needs the window to really come to the front first.
+pub fn window_action(needle: &str, action: &str) -> Result<String, String> {
+    let (hwnd, title) = find_window(needle)?;
+    let keys: &[u8] = match action {
+        "minimize" | "maximize" | "restore" => {
+            let cmd = match action {
+                "minimize" => SW_MINIMIZE,
+                "maximize" => SW_MAXIMIZE,
+                _ => SW_RESTORE,
+            };
+            show(hwnd, cmd);
+            return Ok(format!("{action}: {title}"));
+        }
+        "snap_left" => &[VK_LWIN, VK_LEFT],
+        "snap_right" => &[VK_LWIN, VK_RIGHT],
+        "monitor_left" => &[VK_LWIN, VK_SHIFT, VK_LEFT],
+        "monitor_right" => &[VK_LWIN, VK_SHIFT, VK_RIGHT],
+        _ => {
+            return Err(format!(
+                "unknown window action: {action:?}. Valid: minimize, maximize, restore, snap_left, snap_right, monitor_left, monitor_right"
+            ));
+        }
+    };
+    show(hwnd, SW_RESTORE);
+    let _ = unsafe { SetForegroundWindow(hwnd) };
+    thread::sleep(Duration::from_millis(200));
+    if unsafe { GetForegroundWindow() } != hwnd {
+        return Err(format!("couldn't bring {title:?} to the front"));
+    }
+    chord(keys);
+    Ok(format!("{action}: {title}"))
+}
+
+// WM_CLOSE is a polite request: apps with unsaved work still get to ask first.
+pub fn close_window(needle: &str) -> Result<String, String> {
+    let (hwnd, title) = find_window(needle)?;
+    unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }
+        .map_err(|e| e.to_string())?;
+    Ok(format!("asked {title:?} to close"))
+}
+
+pub fn minimize_all() -> String {
+    chord(&[VK_LWIN, b'D']);
+    "toggled show desktop".into()
+}
+
+// "On battery, 84%" / "Plugged in, 31%"; unknown on a desktop without a battery.
+pub fn battery_status() -> String {
+    match crate::heartbeat::power_status() {
+        Some((on_ac, percent)) => {
+            let source = if on_ac { "Plugged in" } else { "On battery" };
+            match percent {
+                Some(p) => format!("{source}, {p}%"),
+                None => source.to_string(),
+            }
+        }
+        None => "no battery information available".into(),
+    }
+}
+
+fn powershell(script: &str) -> Result<String, String> {
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+    }
+    Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+}
+
+// The built-in display only (laptops); external monitors don't answer to WMI.
+pub fn set_brightness(level: i64) -> Result<String, String> {
+    let level = level.clamp(0, 100);
+    powershell(&format!(
+        "Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods \
+         | Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{{Timeout=1;Brightness={level}}} \
+         | Out-Null"
+    ))
+    .map(|_| format!("brightness set to {level}%"))
+    .map_err(|e| format!("couldn't change brightness (no built-in display?): {e}"))
+}
+
+pub fn lock_pc() -> Result<String, String> {
+    Command::new("rundll32.exe")
+        .arg("user32.dll,LockWorkStation")
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok("locked".into())
+}
+
+// Restart and shutdown wait 30 seconds, so "cancel" (or a change of heart) still works.
+pub fn power_action(action: &str) -> Result<String, String> {
+    let (program, args, said): (&str, &[&str], &str) = match action {
+        "sleep" => (
+            "rundll32.exe",
+            &["powrprof.dll,SetSuspendState", "0,1,0"],
+            "going to sleep",
+        ),
+        "restart" => (
+            "shutdown",
+            &["/r", "/t", "30"],
+            "restarting in 30 seconds; say cancel to stop it",
+        ),
+        "shutdown" => (
+            "shutdown",
+            &["/s", "/t", "30"],
+            "shutting down in 30 seconds; say cancel to stop it",
+        ),
+        "cancel" => (
+            "shutdown",
+            &["/a"],
+            "cancelled the pending restart or shutdown",
+        ),
+        _ => {
+            return Err(format!(
+                "unknown power action: {action:?}. Valid: sleep, restart, shutdown, cancel"
+            ));
+        }
+    };
+    Command::new(program)
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(said.into())
+}
+
+pub fn empty_recycle_bin() -> Result<String, String> {
+    unsafe {
+        SHEmptyRecycleBinW(
+            None,
+            None,
+            SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
+        )
+    }
+    .map_err(|e| format!("couldn't empty the recycle bin (is it already empty?): {e}"))?;
+    Ok("recycle bin emptied".into())
 }
 
 #[cfg(test)]

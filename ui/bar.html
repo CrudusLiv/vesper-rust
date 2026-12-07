@@ -59,6 +59,8 @@ const TOKEN = "__VESPER_TOKEN__";
 const q = document.getElementById('q');
 const out = document.getElementById('out');
 let waiting = false;
+let selection = '';
+let lastReply = '';
 
 function post(url, body) {
   return fetch(url, {
@@ -82,8 +84,32 @@ function say(text, cls) {
 function focusInput() { q.focus(); q.select(); }
 function resetBar() {
   waiting = false;
+  selection = '';
+  lastReply = '';
+  q.placeholder = 'Ask Vesper…';
   out.textContent = '';
   document.body.classList.remove('has-out');
+}
+// The app opens the bar with text selected in another app; what's typed next is what to do with it.
+function setSelection(text) {
+  selection = text;
+  q.placeholder = 'What should I do with it? (translate, shorten, explain…)';
+  const preview = text.replace(/\s+/g, ' ').trim();
+  say('Selected: “' + (preview.length > 90 ? preview.slice(0, 90) + '…' : preview) + '”', 'muted');
+}
+// Under the reply to a selection: put it back where it came from, or just copy it.
+function addActions() {
+  out.querySelectorAll('.actions').forEach(a => a.remove());
+  const row = document.createElement('div');
+  row.className = 'confirm actions';
+  for (const [label, replace] of [['Replace selection', true], ['Copy', false]]) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = () => post('/cmd/bar/paste', {text: lastReply, replace}).then(() => { if (!replace) hide(); });
+    row.appendChild(b);
+  }
+  out.appendChild(row);
+  out.scrollTop = out.scrollHeight;
 }
 
 q.addEventListener('keydown', e => {
@@ -95,7 +121,10 @@ q.addEventListener('keydown', e => {
   out.textContent = '';
   say(text, 'muted');
   waiting = true;
-  post('/input', {text}).then(r => { if (!r.ok) say('Vesper didn\'t get that (' + r.status + ').'); })
+  const sent = selection
+    ? text + '\n\nSelected text:\n"""\n' + selection + '\n"""\n\nReply with only the resulting text, ready to paste back, with no preamble or commentary.'
+    : text;
+  post('/input', {text: sent}).then(r => { if (!r.ok) say('Vesper didn\'t get that (' + r.status + ').'); })
     .catch(() => say('Vesper isn\'t reachable.'));
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
@@ -108,6 +137,8 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
     if (!waiting) return;
     if (ev.type === 'message' && ev.role === 'assistant' && ev.content) {
       say(ev.content);
+      lastReply = ev.content;
+      if (selection) addActions();
     } else if (ev.type === 'confirm') {
       const box = say('Allow ' + ev.tool + '?');
       const row = document.createElement('div');

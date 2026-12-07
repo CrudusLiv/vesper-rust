@@ -245,7 +245,7 @@ fn running_processes() -> Vec<String> {
 }
 
 // (on_ac, battery percent) or None when Windows can't say.
-fn power_status() -> Option<(bool, Option<u8>)> {
+pub fn power_status() -> Option<(bool, Option<u8>)> {
     let mut status = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut status) }.ok()?;
     let on_ac = match status.ACLineStatus {

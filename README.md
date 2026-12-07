@@ -39,6 +39,7 @@ process, no Python runtime for the core, ~13k lines across 34 modules, with 80+ 
 | **Tray** | Show, pause, update, Start with Windows, quit |
 | **Quick bar** | `Ctrl+Alt+Space` (rebind in Settings → Keybinds) opens a Spotlight-style box: type a request, read the reply, Esc to close |
 | **Notifications** | While the window is hidden, briefings, nudges and timers also land as Windows toasts; proactive speech is held while a full-screen app, game or presentation is up |
+| **Selected text** | `Ctrl+Alt+E` (rebindable) sends whatever you've selected in any app to the quick bar: say "translate to Malay" or "make this shorter", then **Replace selection** pastes the answer over it |
 | **Hotkeys** | Push-to-talk, show/hide, screen-read capture/ask/copy/dismiss, all rebindable in Settings |
 
 ## Architecture
@@ -91,7 +92,7 @@ flowchart LR
 | Notes and memory | `search_vault`, `read_note`, `create_note`, `append_note`, `write_draft`, `write_scratch`, `remember_fact`, `forget_fact` |
 | Deadlines and money | `complete_deadline`, `log_expense`, `log_income` |
 | Files | `find_files`, `search_files` |
-| PC control | `launch_app`, `list_windows`, `focus_window`, `set_volume`, `media_control` |
+| PC control | `launch_app`, `list_windows`, `focus_window`, `window_action`, `close_window`, `minimize_all`, `set_volume`, `media_control`, `set_brightness`, `battery_status`, `lock_pc`, `power_action`, `empty_recycle_bin` |
 | Timers | `set_timer`, `list_timers`, `cancel_timer` |
 | Safety | `undo_last_action` |
 
