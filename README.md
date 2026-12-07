@@ -155,7 +155,8 @@ and Vesper tells you at startup.
 
 ## Updates and reliability
 
-- **Self-update:** tray → **Update Vesper**, or automatically every 6 hours (`auto_update`).
+- **Self-update:** tray → **Update Vesper**, or automatically every 10 minutes (`auto_update`),
+  with a toast when an update is found and again when it's ready.
   CI publishes every green `main` build as the `latest` release. Vesper compares that release's
   commit with the one it was built from, downloads the new exe and UI files, swaps them in, and
   restarts once you've been away for five minutes. It needs no git or Rust toolchain, so it works

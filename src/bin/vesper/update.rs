@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 const SLUG: &str = "CrudusLiv/vesper-rust";
 // Only a checkout of this repo (a dev build) has this folder; installed copies never do.
 const REPO: &str = env!("CARGO_MANIFEST_DIR");
-const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+// CI takes ~10 minutes, so this is how soon after a build finishes you hear about it. GitHub allows
+// 60 unauthenticated API calls an hour; this uses 6.
+const CHECK_EVERY: Duration = Duration::from_secs(10 * 60);
 // An automatic update only restarts Vesper once you've been away this long.
 const IDLE_BEFORE_RESTART: u64 = 5 * 60;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -47,14 +49,18 @@ pub fn spawn(auto: bool, notify: impl Fn(String) + Send + 'static) {
                         }
                     }
                     Ok(Some(url)) => {
-                        notify("Updating Vesper: downloading the new build.".into());
+                        // A toast too, even with the window open: this is news worth seeing.
+                        let announce = |text: &str| {
+                            notify(text.into());
+                            crate::toast::show("Vesper update", text);
+                        };
+                        announce("Update available. Downloading it now.");
                         match download(&url, &exe).and_then(|zip| apply(&zip, &exe)) {
                             Ok(()) => {
                                 built = true;
                                 if !restart_now {
-                                    notify(
-                                        "Update ready. Vesper restarts next time you step away."
-                                            .into(),
+                                    announce(
+                                        "Update ready. Right-click the tray icon and choose Update Vesper to restart now, or it restarts when you step away.",
                                     );
                                 }
                             }
