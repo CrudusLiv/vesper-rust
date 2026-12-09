@@ -195,7 +195,10 @@ impl App {
         let mut log = Vec::new();
 
         let window = tray::Window::of(cc);
-        let tray = window.and_then(|w| {
+        if let Some(w) = window {
+            w.set_icon();
+        }
+        let tray =window.and_then(|w| {
             tray::install(w, cc.egui_ctx.clone())
                 .map_err(|e| log.push((Who::System, format!("no tray icon: {e}"))))
                 .ok()

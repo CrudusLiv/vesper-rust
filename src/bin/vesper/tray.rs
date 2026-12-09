@@ -6,7 +6,7 @@ use eframe::egui;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     IsWindowVisible, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SetForegroundWindow, ShowWindow,
 };
@@ -37,6 +37,39 @@ impl Window {
     pub fn reveal(self) {
         unsafe {
             let _ = ShowWindow(HWND(self.0 as *mut c_void), SW_SHOWNOACTIVATE);
+        }
+    }
+
+    // Title bar + taskbar icon from the exe's embedded resource (id 1, see build.rs).
+    pub fn set_icon(self) {
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SendMessageW,
+            WM_SETICON, GetSystemMetrics, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
+        };
+        use windows::core::PCWSTR;
+        unsafe {
+            let Ok(module) = GetModuleHandleW(None) else { return };
+            for (kind, w, h) in [
+                (ICON_SMALL, SM_CXSMICON, SM_CYSMICON),
+                (ICON_BIG, SM_CXICON, SM_CYICON),
+            ] {
+                if let Ok(icon) = LoadImageW(
+                    Some(module.into()),
+                    PCWSTR(1 as *const u16),
+                    IMAGE_ICON,
+                    GetSystemMetrics(w),
+                    GetSystemMetrics(h),
+                    LR_DEFAULTCOLOR,
+                ) {
+                    SendMessageW(
+                        HWND(self.0 as *mut c_void),
+                        WM_SETICON,
+                        Some(WPARAM(kind as usize)),
+                        Some(LPARAM(icon.0 as isize)),
+                    );
+                }
+            }
         }
     }
 
@@ -99,11 +132,16 @@ pub fn install(window: Window, ctx: egui::Context) -> Result<TrayIcon, Box<dyn E
     Ok(TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_tooltip("Vesper")
-        .with_icon(orb_icon()?)
+        .with_icon(exe_icon().or_else(|_| orb_icon())?)
         .build()?)
 }
 
-fn orb_icon() -> Result<Icon, tray_icon::BadIcon> {
+// The icon build.rs embeds from assets/vesper.ico (resource id 1).
+fn exe_icon() -> Result<Icon, tray_icon::BadIcon> {
+    Icon::from_resource(1, Some((32, 32)))
+}
+
+fn orb_icon()-> Result<Icon, tray_icon::BadIcon> {
     const SIZE: u32 = 32;
     let r = SIZE as f32 / 2.0;
     let rgba = (0..SIZE * SIZE)
