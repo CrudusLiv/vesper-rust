@@ -44,19 +44,21 @@ impl Window {
     pub fn set_icon(self) {
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows::Win32::UI::WindowsAndMessaging::{
-            ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SendMessageW,
-            WM_SETICON, GetSystemMetrics, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
+            GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW,
+            SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SendMessageW, WM_SETICON,
         };
         use windows::core::PCWSTR;
         unsafe {
-            let Ok(module) = GetModuleHandleW(None) else { return };
+            let Ok(module) = GetModuleHandleW(None) else {
+                return;
+            };
             for (kind, w, h) in [
                 (ICON_SMALL, SM_CXSMICON, SM_CYSMICON),
                 (ICON_BIG, SM_CXICON, SM_CYICON),
             ] {
                 if let Ok(icon) = LoadImageW(
                     Some(module.into()),
-                    PCWSTR(1 as *const u16),
+                    PCWSTR(std::ptr::without_provenance(1)), // MAKEINTRESOURCE(1)
                     IMAGE_ICON,
                     GetSystemMetrics(w),
                     GetSystemMetrics(h),
@@ -141,7 +143,7 @@ fn exe_icon() -> Result<Icon, tray_icon::BadIcon> {
     Icon::from_resource(1, Some((32, 32)))
 }
 
-fn orb_icon()-> Result<Icon, tray_icon::BadIcon> {
+fn orb_icon() -> Result<Icon, tray_icon::BadIcon> {
     const SIZE: u32 = 32;
     let r = SIZE as f32 / 2.0;
     let rgba = (0..SIZE * SIZE)
