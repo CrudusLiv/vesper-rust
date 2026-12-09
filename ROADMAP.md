@@ -31,6 +31,7 @@ Ticked items are done.
 - [x] **Updater without git/cargo**: downloads `vesper.zip` (exe + ui) from the `latest` release, so installed copies update
 - [x] **Licence and README**: MIT, README covers install, updates, quick bar and DND
 - [ ] **App icon**: drop `assets/vesper.ico` in; build.rs embeds it in the exe and the installer picks it up (window and tray icons still use the generated orb)
+- [ ] **No local server for the UI**: the window already is a native app, but its page and live events still go through a loopback HTTP/WebSocket server (`127.0.0.1:7171`, `server.rs`). Serve `ui/` through wry's custom protocol and replace `/cmd` + `/ws` with wry IPC, then drop `server.rs`. The page's origin changes, so localStorage resets once; the quick bar and capsule webviews use the same endpoints and move with it
 - [ ] **Own brain, no Claude subscription**: ideally a local model (offline/private) behind the same tools; needs our own tool-calling loop in place of the `claude` CLI
 
 ## Overhaul: conflicts and reliability

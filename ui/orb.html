@@ -235,12 +235,23 @@
   .bubble-time { color: var(--text-3); font-size: 12px; margin-left: 8px; font-weight: 400; }
 
   /* calendar */
-  .cal-period { text-align: center; color: var(--text-2); font-weight: 600; margin-bottom: 10px; }
-  .cal-grid-month, .cal-grid-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+  /* the month fills the page and the lists live in a side column, so the page itself never scrolls */
+  #ptab-calendar.active { display: grid; grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: auto minmax(0, 1fr);
+    column-gap: 28px; row-gap: 0; overflow: hidden; padding-bottom: 24px; }
+  #google-reconnect-card { grid-area: 1 / 1 / 2 / -1; margin-bottom: 18px; }
+  .cal-main { grid-area: 2 / 1; min-height: 0; }
+  .cal-main > .mod-card-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #cal-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .cal-side { grid-area: 2 / 2; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px;
+    scrollbar-width: thin; scrollbar-color: var(--win-3) transparent; }
+  .cal-period { text-align: center; color: var(--text-2); font-weight: 600; margin-bottom: 8px; }
+  .cal-grid-month, .cal-grid-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; flex: 1; min-height: 0; }
+  .cal-grid-month { grid-template-rows: auto repeat(6, minmax(0, 1fr)); }
+  .cal-grid-week { grid-template-rows: minmax(0, 1fr); }
   .cal-dow { font-size: 12px; color: var(--text-3); text-align: center; padding: 2px 0 4px; }
   .cal-cell, .cal-wcol { background: var(--win-2); border-radius: 10px; border: 1px solid transparent; cursor: pointer; overflow: hidden; transition: border-color .15s; }
-  .cal-cell { min-height: 84px; padding: 6px 7px; }
-  .cal-wcol { min-height: 130px; padding: 7px; }
+  .cal-cell { min-height: 0; padding: 5px 6px; }
+  .cal-wcol { min-height: 0; padding: 7px; overflow-y: auto; }
   .cal-cell:hover, .cal-wcol:hover { border-color: var(--line-2); }
   .cal-cell.dim { opacity: .4; }
   .cal-cell.today, .cal-wcol.today { border-color: var(--star); }
@@ -254,7 +265,7 @@
   .cal-chip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cal-chip.allday { background: rgba(95,212,176,.16); }
   .cal-more { font-size: 11.5px; color: var(--text-3); padding-left: 4px; }
-  .cal-daydetail { margin-top: 12px; padding: 12px 14px; background: var(--win-2); border-radius: 10px; }
+  .cal-daydetail { padding: 12px 14px; background: var(--win-2); border-radius: 10px; }
   .cal-daydetail h4 { font-size: 13px; margin-bottom: 6px; }
   .cal-daydetail .row { font-size: 12.5px; color: var(--text-2); margin-bottom: 3px; }
   .cal-daydetail .row b { color: var(--text); }
@@ -267,14 +278,39 @@
   .task-name { color: var(--text); }
   .task-row.done .task-check { border-color: var(--ok); color: var(--ok); }
   .task-row.done .task-name { color: var(--text-3); text-decoration: line-through; }
+  .cal-side .mod-card-head { padding-bottom: 2px; }
+  .cal-side .cal-event { flex-direction: row; align-items: baseline; gap: 10px; padding: 4px 0; font-size: 13px; }
+  .cal-side .cal-event-time { flex: none; width: 96px; font-size: 12px; }
+  .cal-side .cal-event-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cal-side .task-row { gap: 10px; padding: 4px 0; font-size: 13px; }
+  .cal-side .task-check { width: 16px; height: 16px; font-size: 10px; }
+  .cal-side .notices-empty { padding: 6px 0; font-size: 13px; }
 
   /* tables */
-  #jobs-table, #hb-table { color: var(--text); font-size: 13.5px; }
-  #jobs-table th, #hb-table th { color: var(--text-3) !important; font-weight: 500; font-size: 12.5px; }
-  #jobs-table td, #hb-table td { border-top: 1px solid var(--line); padding: 11px 12px 11px 0; }
-  #jobs-table a { color: var(--text); } #jobs-table a:hover { color: var(--star); }
-  #jobs-table tbody tr:hover, #hb-table tbody tr:hover { background: rgba(255,255,255,.025); }
-  #jobs-status-filter, #jobs-text-filter, #jobs-refresh-btn { height: 34px; }
+  #hb-table { color: var(--text); font-size: 13.5px; }
+  #hb-table th { color: var(--text-3) !important; font-weight: 500; font-size: 12.5px; }
+  #hb-table td { border-top: 1px solid var(--line); padding: 11px 12px 11px 0; }
+  #hb-table tbody tr:hover { background: rgba(255,255,255,.025); }
+
+  /* jobs: one filter bar, then a list that scrolls on its own */
+  #ptab-jobs.active { overflow: hidden; gap: 14px; }
+  .jobs-bar { display: flex; gap: 8px; flex: none; }
+  .jobs-bar > * { height: 34px; }
+  .jobs-bar .settings-input { flex: 1; min-width: 120px; }
+  .jobs-bar .settings-select { width: auto; flex: none; }
+  #jobs-list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--win-3) transparent; }
+  .job-row { display: flex; align-items: center; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line); }
+  .job-row:first-child { border-top: 0; }
+  .job-row.dismissed { opacity: .5; }
+  .job-main { flex: 1; min-width: 0; }
+  .job-title { display: block; color: var(--text); font-weight: 500; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  a.job-title:hover { color: var(--star); }
+  .job-meta { color: var(--text-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .job-status { flex: none; font-size: 12px; padding: 2px 9px; border-radius: 999px; background: var(--win-3); color: var(--text-2); }
+  .job-status.new { background: var(--star-soft); color: var(--star); }
+  .job-status.applied { background: rgba(95,212,176,.16); color: var(--ok); }
+  .job-acts { display: flex; gap: 4px; flex: none; }
+  .job-acts .pill-btn { height: 26px; padding: 0 9px; font-size: 12px; }
 
   /* settings */
   .settings-input, .settings-select, .app-alias-input { background: var(--win-2); border: 1px solid var(--line-2); border-radius: 8px;
@@ -283,14 +319,16 @@
   .settings-select option { background: var(--win-2); }
   .settings-save-hint { color: var(--text-3); font-size: 12px; height: 16px; margin-top: 3px; transition: color .2s; }
   .settings-save-hint.saved { color: var(--ok); }
-  .acc-section { border-top: 1px solid var(--line); }
-  .acc-section:first-child { border-top: 0; }
-  .acc-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 0; cursor: pointer; user-select: none; }
-  .acc-name { font-weight: 600; font-size: 14.5px; color: var(--text); }
-  .acc-chev { color: var(--text-3); font-size: 12px; transition: transform .2s var(--ease); }
-  .acc-head.open .acc-chev { transform: rotate(90deg); color: var(--star); }
-  .acc-body { display: none; padding: 0 0 18px; }
-  .acc-body.open { display: block; }
+  #settings-accordion { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 0 34px; align-items: start; max-width: 980px; }
+  .set-nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; }
+  .set-tab { text-align: left; padding: 8px 12px; border-radius: 8px; color: var(--text-2); font-weight: 500; transition: background .15s, color .15s; }
+  .set-tab:hover, .set-tab.active { background: var(--win-3); color: var(--text); }
+  .set-tab.active { box-shadow: inset 2px 0 0 var(--star); }
+  .set-pane { min-width: 0; }
+  .acc-body { display: none; }
+  .acc-body.open { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0 22px; align-content: start; }
+  .acc-body.open::before { content: attr(data-title); grid-column: 1 / -1; font: 600 20px var(--font-display); letter-spacing: -.01em; margin-bottom: 16px; }
+  .acc-body.open > :not(.set-field) { grid-column: 1 / -1; }
   .apps-col-list { display: flex; flex-direction: column; overflow-y: auto; max-height: 280px; }
   .app-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
   .app-row-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
@@ -348,6 +386,10 @@
     .home-main { min-height: 640px; }
     #left-rail { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
     .mod-row { flex-direction: column; gap: 22px; }
+    #ptab-calendar.active { display: flex; overflow-y: auto; }
+    .cal-main, .cal-side { flex: none; overflow: visible; }
+    .cal-cell { min-height: 64px; }
+    .cal-grid-month { grid-template-rows: none; }
   }
   @media (max-width: 860px) {
     body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -360,6 +402,9 @@
     .nav-foot { border: 0; padding: 0 6px; flex: none; }
     .ptab-content { padding: 20px 18px 32px; } #pg-head { padding: 22px 18px 0; }
     .home-main { padding: 18px 16px 14px; }
+    #settings-accordion { grid-template-columns: minmax(0, 1fr); }
+    .set-nav { flex-direction: row; flex-wrap: wrap; position: static; margin-bottom: 16px; }
+    .job-row { flex-wrap: wrap; } .job-main { flex-basis: 100%; }
   }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
@@ -520,7 +565,7 @@
         <div id="google-reconnect-list"></div>
       </div>
     </div>
-    <div class="mod-card">
+    <div class="mod-card cal-main">
       <div class="mod-card-head">
         <div class="panel-row-label">Calendar</div>
         <div class="mod-card-actions">
@@ -533,72 +578,60 @@
       <div class="mod-card-body">
         <div id="cal-period" class="cal-period"></div>
         <div id="cal-grid"></div>
-        <div id="cal-daydetail" hidden></div>
       </div>
     </div>
-    <div class="mod-card">
-      <div class="mod-card-head">
-        <div class="panel-row-label">Upcoming</div>
-        <div class="mod-card-actions">
-          <button class="pill-btn" id="cal-refresh-btn">refresh</button>
+    <div class="cal-side">
+      <div id="cal-daydetail" hidden></div>
+      <div class="mod-card">
+        <div class="mod-card-head">
+          <div class="panel-row-label">Upcoming</div>
+          <div class="mod-card-actions">
+            <button class="pill-btn" id="cal-refresh-btn">refresh</button>
+          </div>
+        </div>
+        <div class="mod-card-body">
+          <div id="calendar-list"></div>
         </div>
       </div>
-      <div class="mod-card-body">
-        <div id="calendar-list"></div>
+      <div class="mod-card">
+        <div class="mod-card-head">
+          <div class="panel-row-label">Reminders</div>
+        </div>
+        <div class="mod-card-body">
+          <div id="reminders-list"></div>
+        </div>
       </div>
-    </div>
-    <div class="mod-card">
-      <div class="mod-card-head">
-        <div class="panel-row-label">Reminders</div>
-      </div>
-      <div class="mod-card-body">
-        <div id="reminders-list"></div>
-      </div>
-    </div>
-    <div class="mod-card">
-      <div class="mod-card-head">
-        <div class="panel-row-label">Deadlines</div>
-      </div>
-      <div class="mod-card-body">
-        <div id="tasks-list"></div>
+      <div class="mod-card">
+        <div class="mod-card-head">
+          <div class="panel-row-label">Deadlines</div>
+        </div>
+        <div class="mod-card-body">
+          <div id="tasks-list"></div>
+        </div>
       </div>
     </div>
   </div>
 
   <div id="ptab-jobs" class="ptab-content">
-    <div class="mod-card">
-      <div class="mod-card-head">
-        <div class="panel-row-label">Filter</div>
-        <div class="mod-card-actions">
-          <button class="pill-btn" id="jobs-refresh-btn">refresh</button>
-        </div>
-      </div>
-      <div class="mod-card-body" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-        <select id="jobs-status-filter" class="settings-select" style="width:auto; flex:none;">
-          <option value="all">All</option>
-          <option value="new">New</option>
-          <option value="drafted">Drafted</option>
-          <option value="applied">Applied</option>
-          <option value="dismissed">Dismissed</option>
-        </select>
-        <input id="jobs-text-filter" class="settings-input" type="text"
-               placeholder="filter title/company" style="flex:1; min-width:120px;" autocomplete="off" />
-      </div>
+    <div class="jobs-bar">
+      <input id="jobs-text-filter" class="settings-input" type="text" placeholder="filter title/company" autocomplete="off" />
+      <select id="jobs-status-filter" class="settings-select" aria-label="status">
+        <option value="all">All</option>
+        <option value="new">New</option>
+        <option value="drafted">Drafted</option>
+        <option value="applied">Applied</option>
+        <option value="dismissed">Dismissed</option>
+      </select>
+      <select id="jobs-sort" class="settings-select" aria-label="sort">
+        <option value="first_seen:-1">Newest</option>
+        <option value="title:1">Title</option>
+        <option value="company:1">Company</option>
+        <option value="status:1">Status</option>
+      </select>
+      <button class="pill-btn" id="jobs-refresh-btn">refresh</button>
     </div>
-    <div class="mod-card">
-      <div class="mod-card-head">
-        <div class="panel-row-label">Openings</div>
-      </div>
-      <div class="mod-card-body">
-        <div style="overflow-x:auto;">
-          <table id="jobs-table" style="width:100%; border-collapse:collapse; font-size:12px;">
-            <thead><tr id="jobs-head"></tr></thead>
-            <tbody id="jobs-body"></tbody>
-          </table>
-        </div>
-        <div id="jobs-output" class="panel-output" style="margin-top:8px;"></div>
-      </div>
-    </div>
+    <div id="jobs-list"></div>
+    <div id="jobs-output" class="panel-output"></div>
   </div>
 
   <div id="ptab-workspace" class="ptab-content">
@@ -1657,6 +1690,21 @@ function fmtCalStart(start) {
   });
 }
 
+// "Tue 9 · 14:00" (or "Tue 9" for all-day): short enough for the side column.
+function fmtCalShort(start) {
+  const p = calStartParts(start);
+  if (!p.dateKey) return '';
+  const d = new Date(p.dateKey + 'T00:00:00');
+  if (isNaN(d)) return p.dateKey;
+  return `${d.toLocaleDateString([], { weekday: 'short' })} ${d.getDate()}${p.hm ? ' · ' + p.hm : ''}`;
+}
+
+// The side lists show a few rows and a "+N more" so the page never needs scrolling for them.
+const CAL_SIDE_MAX = 4;
+function calMore(list, total) {
+  if (total > CAL_SIDE_MAX) list.insertAdjacentHTML('beforeend', `<div class="cal-more" style="padding:6px 0">+${total - CAL_SIDE_MAX} more</div>`);
+}
+
 // ── Calendar grid: month / week view over /cmd/calendar ───────────────────
 const calState = { view: 'month', anchor: new Date(), sel: null, events: [] };
 
@@ -1748,11 +1796,11 @@ function renderCalGrid() {
         + (key === todayKey ? ' today' : '') + (key === calState.sel ? ' sel' : '');
       const evs = by[key] || [];
       let html = `<span class="cal-cell-num">${d.getDate()}</span>`;
-      evs.slice(0, 3).forEach(ev => {
+      evs.slice(0, 2).forEach(ev => {
         html += `<div class="cal-chip${ev._hm ? '' : ' allday'}">`
           + escHtml((ev._hm ? ev._hm + ' ' : '') + (ev.summary || '')) + '</div>';
       });
-      if (evs.length > 3) html += `<div class="cal-more">+${evs.length - 3}</div>`;
+      if (evs.length > 2) html += `<div class="cal-more">+${evs.length - 2}</div>`;
       cell.innerHTML = html;
       cell.addEventListener('click', () => selectCalDay(key));
       grid.appendChild(cell);
@@ -1845,14 +1893,15 @@ async function loadCalendar() {
     if (errText(d)) { list.innerHTML = paneErr(errText(d), 'Calendar won\'t answer.'); return; }
     const events = d.events || [];
     if (!events.length) { list.innerHTML = '<div class="notices-empty">Nothing scheduled. Enjoy it.</div>'; return; }
-    events.forEach(ev => {
+    events.slice(0, CAL_SIDE_MAX).forEach(ev => {
       const div = document.createElement('div');
       div.className = 'cal-event';
       const title = ev.summary || ev.title || ev.name || '(no title)';
       const start = ev.start || ev.date || ev.datetime || '';
-      div.innerHTML = `<span class="cal-event-time">${escHtml(fmtCalStart(start))}</span><span class="cal-event-title">${escHtml(title)}</span>`;
+      div.innerHTML = `<span class="cal-event-time">${escHtml(fmtCalShort(start))}</span><span class="cal-event-title" title="${escHtml(title)}">${escHtml(title)}</span>`;
       list.appendChild(div);
     });
+    calMore(list, events.length);
   } catch (_) {
     list.innerHTML = paneErr(null, 'Calendar\'s offline. Try later.');
   }
@@ -1871,13 +1920,15 @@ async function loadCalendar() {
         if (!reminders.length) {
           remindersList.innerHTML = '<div class="notices-empty">Nothing due. For now.</div>';
         } else {
-          reminders.forEach(rem => {
+          reminders.slice(0, CAL_SIDE_MAX).forEach(rem => {
             const div = document.createElement('div');
             div.className = 'cal-event';
             const due = (rem.due || '').slice(0, 10);
-            div.innerHTML = `<span class="cal-event-time">${escHtml(due)}</span><span class="cal-event-title">${escHtml(rem.title || '(no title)')}</span>`;
+            const rtitle = rem.title || '(no title)';
+            div.innerHTML = `<span class="cal-event-time">${escHtml(due)}</span><span class="cal-event-title" title="${escHtml(rtitle)}">${escHtml(rtitle)}</span>`;
             remindersList.appendChild(div);
           });
+          calMore(remindersList, reminders.length);
         }
       }
     } catch (_) {
@@ -1898,12 +1949,13 @@ async function loadCalendar() {
     }
     const tasks = d.tasks || [];
     if (!tasks.length) { tasksList.innerHTML = '<div class="notices-empty">No deadlines. For now.</div>'; return; }
-    tasks.forEach(t => {
+    tasks.slice(0, CAL_SIDE_MAX).forEach(t => {
       const row = document.createElement('div');
       row.className = 'task-row' + (t.done ? ' done' : '');
       row.innerHTML = `<div class="task-check">${t.done ? '✓' : ''}</div><div class="task-name">${escHtml(t.text)}</div>`;
       tasksList.appendChild(row);
     });
+    calMore(tasksList, tasks.length);
   } catch (_) {
     tasksList.innerHTML = paneErr(null, 'Deadlines won\'t load.');
   }
@@ -1933,15 +1985,6 @@ async function _saveSetting(key, value, hintEl) {
 // (voice/jobs.py). Sortable columns, status + free-text filters; row actions
 // call /cmd/jobs/draft (LLM draft into drafts/active/), /cmd/jobs/update.
 // "All" hides dismissed rows — pick the Dismissed filter to see them.
-const JOBS_COLS = [
-  { key: 'title',      label: 'Title' },
-  { key: 'company',    label: 'Company' },
-  { key: 'location',   label: 'Location' },
-  { key: 'remote',     label: 'Mode' },
-  { key: 'source',     label: 'Source' },
-  { key: 'status',     label: 'Status' },
-  { key: 'first_seen', label: 'Seen' },
-];
 let _jobsRows = [];
 let _jobsSort = { key: 'first_seen', dir: -1 };
 
@@ -2005,74 +2048,57 @@ async function _jobAction(id, action, btn) {
 }
 
 function renderJobs() {
-  const head = document.getElementById('jobs-head');
-  const body = document.getElementById('jobs-body');
-  if (!head || !body) return;
-  head.innerHTML = '';
-  JOBS_COLS.forEach(col => {
-    const th = document.createElement('th');
-    th.style.cssText = 'text-align:left; padding:6px 8px; cursor:pointer; ' +
-      'border-bottom:1px solid rgba(255,255,255,0.12); white-space:nowrap;';
-    const arrow = _jobsSort.key === col.key ? (_jobsSort.dir > 0 ? ' ↑' : ' ↓') : '';
-    th.textContent = col.label + arrow;
-    th.addEventListener('click', () => {
-      if (_jobsSort.key === col.key) _jobsSort.dir *= -1;
-      else _jobsSort = { key: col.key, dir: 1 };
-      renderJobs();
-    });
-    head.appendChild(th);
-  });
-  head.appendChild(document.createElement('th'));   // actions column
-
+  const list = document.getElementById('jobs-list');
+  if (!list) return;
   const rows = _jobsFiltered();
-  body.innerHTML = '';
+  list.innerHTML = '';
   if (!rows.length) {
-    const tr = document.createElement('tr');
-    const td = document.createElement('td');
-    td.colSpan = JOBS_COLS.length + 1;
-    td.className = 'notices-empty';
-    td.style.padding = '10px 8px';
-    td.textContent = 'Nothing here. Either the scan found nothing, or you cleared it all.';
-    tr.appendChild(td); body.appendChild(tr);
+    list.innerHTML = '<div class="notices-empty">Nothing here. Either the scan found nothing, or you cleared it all.</div>';
     return;
   }
   rows.forEach(j => {
-    const tr = document.createElement('tr');
-    JOBS_COLS.forEach(col => {
-      const td = document.createElement('td');
-      td.style.cssText = 'padding:6px 8px; border-bottom:1px solid rgba(255,255,255,0.06);';
-      if (col.key === 'title' && j.link) {
-        const a = document.createElement('a');
-        a.href = j.link; a.target = '_blank'; a.rel = 'noopener';
-        a.textContent = j.title || '(untitled)';
-        td.appendChild(a);
-      } else if (col.key === 'first_seen') {
-        td.textContent = String(j.first_seen || '').slice(0, 10);
-      } else {
-        td.textContent = j[col.key] || '';
-      }
-      tr.appendChild(td);
-    });
-    const act = document.createElement('td');
-    act.style.cssText = 'padding:6px 8px; border-bottom:1px solid rgba(255,255,255,0.06); white-space:nowrap;';
-    const actWrap = document.createElement('div');
-    actWrap.style.cssText = 'display:flex; gap:4px;';
+    const row = document.createElement('div');
+    row.className = 'job-row' + (j.status === 'dismissed' ? ' dismissed' : '');
+    const main = document.createElement('div');
+    main.className = 'job-main';
+    const title = document.createElement(j.link ? 'a' : 'span');
+    if (j.link) { title.href = j.link; title.target = '_blank'; title.rel = 'noopener'; }
+    title.className = 'job-title';
+    title.textContent = title.title = j.title || '(untitled)';
+    const meta = document.createElement('div');
+    meta.className = 'job-meta';
+    meta.textContent = [j.company, j.location, j.remote, j.source, String(j.first_seen || '').slice(0, 10)]
+      .filter(Boolean).join(' · ');
+    main.append(title, meta);
+    row.appendChild(main);
+    if (j.status) {
+      const st = document.createElement('span');
+      st.className = 'job-status ' + j.status;
+      st.textContent = j.status;
+      row.appendChild(st);
+    }
+    const acts = document.createElement('div');
+    acts.className = 'job-acts';
     [['Draft', 'draft'], ['Applied', 'applied'], ['Dismiss', 'dismissed']].forEach(([label, action]) => {
       const b = document.createElement('button');
       b.className = 'pill-btn';
       b.textContent = label;
       b.addEventListener('click', () => _jobAction(j.id, action, b));
-      actWrap.appendChild(b);
+      acts.appendChild(b);
     });
-    act.appendChild(actWrap);
-    tr.appendChild(act);
-    body.appendChild(tr);
+    row.appendChild(acts);
+    list.appendChild(row);
   });
 }
 
 document.getElementById('jobs-refresh-btn')?.addEventListener('click', loadJobs);
 document.getElementById('jobs-status-filter')?.addEventListener('change', renderJobs);
 document.getElementById('jobs-text-filter')?.addEventListener('input', renderJobs);
+document.getElementById('jobs-sort')?.addEventListener('change', e => {
+  const [key, dir] = e.target.value.split(':');
+  _jobsSort = { key, dir: +dir };
+  renderJobs();
+});
 
 // ── Heartbeat panel ──────────────────────────────────────────────────────────
 // Per-task cadence/last-run + the busy/silence gate (voice/heartbeat.py
@@ -2779,6 +2805,7 @@ async function _renderKeybinds(conf, container) {
 function _appendField(container, conf, { key, label, type, opts }) {
   const val = conf[key] ?? '';
   const wrap = document.createElement('div');
+  wrap.className = 'set-field';
   wrap.style.cssText = 'margin-bottom:14px;';
   const lbl = document.createElement('div');
   lbl.className = 'settings-field-label';
@@ -2828,29 +2855,20 @@ function _appendField(container, conf, { key, label, type, opts }) {
 // renderBody(bodyEl) populates the section (can be async, e.g. sections
 // that fetch status text or the PC-control discover_apps() list).
 async function _renderAccordionSection(container, { title, defaultOpen }, renderBody) {
-  const section = document.createElement('div');
-  section.className = 'acc-section';
-
-  const head = document.createElement('div');
-  head.className = 'acc-head' + (defaultOpen ? ' open' : '');
-  const name = document.createElement('span');
-  name.className = 'acc-name';
-  name.textContent = title;
-  const chev = document.createElement('span');
-  chev.className = 'acc-chev';
-  chev.textContent = '▸';
-  head.append(name, chev);
-
+  const nav = container.querySelector('.set-nav');
+  const pane = container.querySelector('.set-pane');
+  const tab = document.createElement('button');
+  tab.className = 'set-tab' + (defaultOpen ? ' active' : '');
+  tab.textContent = title;
   const body = document.createElement('div');
   body.className = 'acc-body' + (defaultOpen ? ' open' : '');
-
-  head.addEventListener('click', () => {
-    head.classList.toggle('open');
-    body.classList.toggle('open');
+  body.dataset.title = title;
+  tab.addEventListener('click', () => {
+    nav.querySelectorAll('.set-tab').forEach(t => t.classList.toggle('active', t === tab));
+    pane.querySelectorAll('.acc-body').forEach(b => b.classList.toggle('open', b === body));
   });
-
-  section.append(head, body);
-  container.appendChild(section);
+  nav.appendChild(tab);
+  pane.appendChild(body);
   await renderBody(body);
 }
 
@@ -2901,6 +2919,7 @@ async function loadSettingsPanel() {
     return;
   }
   if (myGeneration !== _settingsPanelGeneration) return;
+  accEl.innerHTML = '<div class="set-nav"></div><div class="set-pane"></div>';
 
   const section = async (opts, renderBody) => {
     if (myGeneration !== _settingsPanelGeneration) return;
@@ -2910,13 +2929,13 @@ async function loadSettingsPanel() {
   section({ title: 'Identity & Vault', defaultOpen: true }, async (body) => {
     _appendField(body, conf, { key: 'user_name', label: 'Display name', type: 'text' });
     _appendField(body, conf, { key: 'vault_path', label: 'Obsidian vault folder (optional)', type: 'text' });
+    _appendField(body, conf, { key: 'timezone_offset_hours', label: 'UTC offset (hours)', type: 'number' });
     _appendField(body, conf, { key: 'city', label: 'City (weather)', type: 'text' });
     const wx = document.createElement('div');
     wx.id = 'settings-weather-status';
     wx.className = 'panel-output';
     wx.style.cssText = 'font-size:12px; min-height:16px; margin:-4px 0 14px;';
     body.appendChild(wx);
-    _appendField(body, conf, { key: 'timezone_offset_hours', label: 'UTC offset (hours)', type: 'number' });
     await _loadWeatherStatus(wx);
   });
 
