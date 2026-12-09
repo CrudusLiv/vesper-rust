@@ -37,7 +37,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # whisper-rs-sys doesn't rerun on GGML_* changes; the key forces ggml to rebuild with the AVX2 baseline.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ggml-avx2
       - run: cargo build --release --bin vesper
       - name: Package
         run: |

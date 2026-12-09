@@ -1,4 +1,7 @@
 # whisper-rs-sys needs libclang (bindgen) and cmake; neither is on PATH by default here.
 [env]
+# ggml probes the build machine's CPU by default; CI runners have AVX-512, so the released exe
+# faulted (0xc000001d) on CPUs without it. OFF = fixed AVX2/FMA/F16C baseline, AVX-512 off.
+GGML_NATIVE = "OFF"
 LIBCLANG_PATH = "C:\\Program Files\\LLVM\\bin"
 CMAKE = "C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe"
