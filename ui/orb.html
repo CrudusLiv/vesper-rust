@@ -4,1250 +4,364 @@
 <meta charset="UTF-8">
 <title>Vesper</title>
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
+  @font-face { font-family: 'Bricolage Grotesque'; font-weight: 400 700; font-display: swap;
+    src: url('/static/fonts/BricolageGrotesque-Variable.woff2') format('woff2'); }
+  @font-face { font-family: 'Instrument Sans'; font-weight: 400 700; font-display: swap;
+    src: url('/static/fonts/InstrumentSans-Variable.woff2') format('woff2'); }
+  @font-face { font-family: 'JetBrains Mono'; font-weight: 400 600; font-display: swap;
+    src: url('/static/fonts/JetBrainsMono-Variable.woff2') format('woff2'); }
+
+  /* Vesper Dusk: one dark theme. Amber is the only accent (the evening star). The orb carries
+     the four state colors; --mode-r/g/b is written every frame by the orb loop so the rest of
+     the UI can tint itself with her. */
   :root {
-    --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
-    --dur-panel: 620ms;
-    --dur-item: 550ms;
-    --dur-soft: 320ms;
-    --radius-lg: 14px;
-    --radius-md: 10px;
-    --radius-sm: 6px;
-    --glass-bg: rgba(13, 12, 20, 0.9);
-    --glass-bg-raise: rgba(14, 13, 20, 0.96);
-    --glass-border: rgba(255, 255, 255, 0.08);
-    --glass-blur: 0px;
-    /* SOUL-canon tokens — near-black, steel, muted purple, yellow-green accent */
-    --bg: #06060a;
-    --bg-raise: #0c0c12;
-    --line: #3a3d46;
-    --line-dim: #22242c;
-    --core: #6a4fc8;
-    --core-dim: #2a1f55;
-    --accent: #c8e64c;
-    --danger: #e6564c;
-    /* connection status gets its own color family — deliberately far from
-       silver/red/purple so OFFLINE is never mistaken for thinking-mode red */
-    --conn-online: #2fd8c4;
-    --conn-offline: #e0a52c;
-    /* text tiers — each contrast-checked (WCAG relative luminance) against
-       --bg; see tests/test_orb_ui_contrast.py. --text-faint may only be
-       used at --fs-2xs or larger. */
-    --text: #e4e6f0;
-    --text-dim: #9096a8;
-    --text-faint: #7a8078;
-    /* type families — bundled locally under voice/static/fonts/, no
-       runtime network dependency (same convention as three.min.js) */
-    --font-mono: 'Cascadia Mono', 'IBM Plex Mono', Consolas, monospace;
-    --font-sans: 'Segoe UI Variable Display', 'Segoe UI Variable', 'Segoe UI', 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
-    /* type scale — nothing in the UI goes below --fs-2xs */
-    --fs-2xs: 11px;
-    --fs-xs: 12px;
-    --fs-sm: 13px;
-    --fs-base: 15px;
-    --fs-md: 17px;
-    --fs-lg: 22px;
-    /* letter-spacing scale */
-    --track-label: 0.08em;
-    --track-none: 0;
-    /* card-grouping spacing scale */
-    --gap-tight: 8px;
-    --gap-base: 16px;
-    --gap-loose: 20px;
-    --gap-section: 10px;
-    /* live mode color (JS writes these every frame as the orb cross-fades
-       between default/listening/thinking/speaking) — everything below that's
-       meant to "feel like the same system" as the orb reads off these three numbers */
+    --font-display: 'Bricolage Grotesque', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+    --font-ui: 'Instrument Sans', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+    --bg: #0a0b13; --nav: #0f1019; --win: #141521; --win-2: #1b1d2e; --win-3: #25283f;
+    --line: rgba(200,200,255,.09); --line-2: rgba(200,200,255,.19);
+    --text: #efeef8; --text-2: #b4b2cd; --text-3: #8d8baa;
+    --star: #f4bc6b; --on-star: #2b1a04; --star-soft: rgba(244,188,107,.14);
+    --ok: #5fd4b0; --bad: #ff7b7b; --think: #aba4ff;
+    --sky: #090a14;
     --mode-r: 220; --mode-g: 232; --mode-b: 255;
+    --ease: cubic-bezier(.22,1,.36,1);
+    /* names the JS and older panes still use */
+    --accent: var(--star); --danger: var(--bad); --text-dim: var(--text-2); --text-faint: var(--text-3);
+    color-scheme: dark;
   }
-
-  @font-face {
-    font-family: 'IBM Plex Mono'; font-style: normal; font-weight: 400; font-display: swap;
-    src: url('/static/fonts/IBMPlexMono-Regular.woff2') format('woff2');
-  }
-  @font-face {
-    font-family: 'IBM Plex Mono'; font-style: normal; font-weight: 500; font-display: swap;
-    src: url('/static/fonts/IBMPlexMono-Medium.woff2') format('woff2');
-  }
-  @font-face {
-    font-family: 'IBM Plex Mono'; font-style: normal; font-weight: 600; font-display: swap;
-    src: url('/static/fonts/IBMPlexMono-SemiBold.woff2') format('woff2');
-  }
-  @font-face {
-    font-family: 'IBM Plex Mono'; font-style: normal; font-weight: 700; font-display: swap;
-    src: url('/static/fonts/IBMPlexMono-Bold.woff2') format('woff2');
-  }
-  @font-face {
-    font-family: 'IBM Plex Sans'; font-style: normal; font-weight: 400; font-display: swap;
-    src: url('/static/fonts/IBMPlexSans-Regular.woff2') format('woff2');
-  }
-  @font-face {
-    font-family: 'IBM Plex Sans'; font-style: normal; font-weight: 500; font-display: swap;
-    src: url('/static/fonts/IBMPlexSans-Medium.woff2') format('woff2');
-  }
-  @font-face {
-    font-family: 'IBM Plex Sans'; font-style: normal; font-weight: 600; font-display: swap;
-    src: url('/static/fonts/IBMPlexSans-SemiBold.woff2') format('woff2');
-  }
-  body {
-    width: 100vw; height: 100vh; overflow: hidden;
-    background: radial-gradient(ellipse at center, #0d0d15 0%, #07070b 100%);
-    font-family: var(--font-sans);
-  }
-  canvas { display: block; position: fixed; inset: 0; }
-  #starfield { z-index: 0; pointer-events: none; }
-  /* ambient wash: a soft full-screen glow tinted with the orb's current mode
-     color (silver default / yellow-green listening / red thinking / purple
-     speaking) so the room itself feels like it's lit by her, not just the
-     ball in the middle */
-  #mode-wash {
-    position: fixed; inset: 0; z-index: 0; pointer-events: none;
-    background: radial-gradient(ellipse at 50% 42%,
-      rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.22), transparent 64%);
-  }
-  #vesper-canvas {
-    z-index: 1;
-    transition: transform var(--dur-panel) var(--ease-soft), opacity var(--dur-panel) var(--ease-soft);
-    transform-origin: 100% 100%;
-  }
-  body.orb-docked #vesper-canvas { transform: scale(0.22); opacity: 0.62; }
-  @media (prefers-reduced-motion: reduce) {
-    #vesper-canvas { transition: none; }
-  }
-
-  /* ── HUD labels ───────────────────────────────────── */
-  #name {
-    position: fixed; top: 28px; left: 50%; transform: translateX(-50%);
-    font-size: 11px; letter-spacing: 7px; color: #7264b8;
-    text-transform: uppercase; pointer-events: none;
-    font-weight: 500;
-  }
-
-  /* ── Text input bar ───────────────────────────────── */
-  #input-bar {
-    position: fixed; bottom: 0; left: 50%; transform: translateX(-50%);
-    width: min(520px, 90vw); padding: 10px 0 18px 0;
-    display: flex; gap: 8px; align-items: center;
-    /* The three.js <canvas> is position:fixed;inset:0 and gets appended to
-       the DOM (and thus painted) after this static markup, so without an
-       explicit z-index it sits on top and swallows every click meant for
-       the input box. */
-    z-index: 8;
-  }
-  #input-text {
-    flex: 1; background: rgba(10, 10, 26, 0.92); border: 1px solid #30306a;
-    border-radius: 22px; padding: 10px 18px;
-    color: #c8c8ec; font-family: inherit;
-    font-size: 14px; letter-spacing: 0.2px; outline: none;
-    transition: border-color var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft);
-  }
-  #send-btn {
-    background: rgba(16, 16, 44, 0.92); border: 1px solid #30306a;
-    border-radius: 50%; width: 38px; height: 38px; flex-shrink: 0;
-    cursor: pointer; color: #7878b8; font-size: 15px;
-    display: flex; align-items: center; justify-content: center;
-    transition: border-color var(--dur-soft) var(--ease-soft), color var(--dur-soft) var(--ease-soft),
-      background var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft);
-  }
-  /* ── Edge tab trigger (replaces hamburger) ────────── */
-  #panel-edge {
-    position: fixed; top: 50%; right: 0;
-    transform: translateY(-50%);
-    width: 22px; height: 64px;
-    background: rgba(16,14,44,0.88); border: 1px solid #2e2e68;
-    border-right: none; border-radius: 8px 0 0 8px;
-    cursor: pointer; z-index: 15;
-    display: flex; align-items: center; justify-content: center;
-    color: #5858a0; font-size: 13px;
-    transition: color 0.2s, background 0.2s, border-color 0.2s;
-  }
-  #panel-edge:hover { color: #aa88ff; background: rgba(100,60,200,0.2); border-color: #5544aa; }
-  #panel-edge.hidden { opacity: 0; pointer-events: none; }
-
-  /* ── Side panel (drawer) ──────────────────────────── */
-  #side-panel {
-    position: fixed; top: 0; right: -400px; width: 380px; height: 100vh;
-    background: rgba(8, 8, 22, 0.97); border-left: 1px solid #24244e;
-    transition: right 0.28s cubic-bezier(0.4,0,0.2,1); z-index: 20;
-    display: flex; flex-direction: column;
-    }
-  #side-panel.open { right: 0; }
-
-  /* ── Panel header ─────────────────────────────────── */
-  #panel-header {
-    display: flex; align-items: flex-end; justify-content: space-between;
-    padding: 52px 14px 0 14px;
-    flex-shrink: 0;
-  }
-
-  /* ── Tab rail ─────────────────────────────────────── */
-  #tab-rail {
-    display: flex; gap: 3px; flex: 1;
-    background: rgba(255,255,255,0.04);
-    border: 1px solid rgba(255,255,255,0.06);
-    border-radius: 12px; padding: 4px;
-  }
-  .ptab {
-    flex: 1; padding: 7px 0; background: none; border: 1px solid transparent;
-    border-radius: 9px;
-    color: #5a5a92; font-family: inherit;
-    font-size: 9px; letter-spacing: 0.5px; text-transform: uppercase;
-    cursor: pointer; transition: color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft), border-color var(--dur-soft) var(--ease-soft);
-    font-weight: 500;
-  }
-  .ptab:hover:not(.active) { color: #9090cc; background: rgba(255,255,255,0.05); }
-
-  /* ── Close button ─────────────────────────────────── */
-  #panel-close {
-    width: 30px; height: 30px; background: none; border: none; flex-shrink: 0;
-    color: #5858a0; cursor: pointer; font-size: 20px; line-height: 1;
-    display: flex; align-items: center; justify-content: center;
-    border-radius: 8px; transition: color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft);
-    margin-left: 8px; margin-bottom: 1px;
-  }
-  #panel-close:hover { color: #d0c8ff; background: rgba(255,255,255,0.08); }
-
-  /* Divider below tabs */
-  #tab-divider { height: 1px; background: #1c1c42; margin: 12px 0 0; flex-shrink: 0; }
-
-  .ptab-content {
-    display: none; flex: 1; overflow-y: auto; padding: 16px 16px 20px;
-    flex-direction: column; gap: 12px;
-    scrollbar-width: thin; scrollbar-color: #2e2e60 transparent;
-  }
-  .ptab-content.active { display: flex; }
-
-  /* ── Search bar (Finance + Study) ────────────────── */
-  .search-bar {
-    display: flex; align-items: center;
-    background: rgba(14,14,34,0.9); border: 1px solid #28285a;
-    border-radius: 24px; overflow: hidden; transition: border-color var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft);
-  }
-  .search-bar:focus-within {
-    border-color: #7755cc;
-    box-shadow: 0 0 0 3px rgba(119,85,204,0.1);
-  }
-  .search-bar input {
-    flex: 1; background: none; border: none; outline: none;
-    padding: 10px 16px; color: #c0c0e8;
-    font-family: inherit; font-size: 13px;
-  }
-  .search-bar input::placeholder { color: #464666; }
-  .search-bar-btn {
-    background: none; border: none; border-left: 1px solid #28285a;
-    padding: 0 16px; height: 40px; cursor: pointer; white-space: nowrap;
-    color: #9090c8; font-family: inherit;
-    font-size: 12px; letter-spacing: 0.3px; font-weight: 500;
-    transition: color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft);
-  }
-  .search-bar-btn:hover { color: #c8b4ff; background: rgba(119,85,204,0.14); }
-
-  /* Pill button */
-  .pill-btn {
-    padding: 7px 16px; background: rgba(18,18,48,0.9);
-    border: 1px solid #2c2c60; border-radius: 20px;
-    color: #8888c4; font-family: inherit;
-    font-size: 12px; letter-spacing: 0.3px; white-space: nowrap; font-weight: 500;
-    cursor: pointer; transition: border-color var(--dur-soft) var(--ease-soft), color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft);
-  }
-  .pill-btn:hover {
-    border-color: #7755cc; color: #c8b4ff;
-    background: rgba(119,85,204,0.14);
-    box-shadow: 0 0 10px rgba(119,85,204,0.15);
-  }
-  .pill-btn:active { background: rgba(119,85,204,0.24); }
-
-  .panel-output {
-    font-size: 13px; color: #a4a4cc; line-height: 1.75;
-    white-space: pre-wrap; word-break: break-word; margin-top: 4px;
-  }
-
-  /* ── Panel rows ───────────────────────────────────── */
-  .panel-row {
-    display: flex; flex-direction: column; gap: 8px;
-    padding: 14px 0; border-bottom: 1px solid #141438;
-  }
-  .panel-row:last-child { border-bottom: none; padding-bottom: 0; }
-  .panel-row-header {
-    display: flex; align-items: center; justify-content: space-between;
-  }
-  .panel-row-label {
-    font-size: 10px; letter-spacing: 2px; text-transform: uppercase;
-    color: #6868a4; font-weight: 600;
-  }
-
-  /* ── Notice badge on edge tab ─────────────────── */
-  #notice-badge {
-    position: absolute; top: 5px; right: 3px;
-    width: 8px; height: 8px; border-radius: 50%;
-    background: #cc3355; pointer-events: none; display: none;
-  }
-  #notice-badge.visible { display: block; }
-
-  /* ── Chat history ──────────────────────────────── */
-  #chat-history { display: flex; flex-direction: column; gap: 8px; }
-  .chat-bubble {
-    max-width: 88%; padding: 9px 13px; border-radius: 14px;
-    font-size: 13px; line-height: 1.6; word-break: break-word;
-  }
-  .chat-bubble.user {
-    background: rgba(110,70,210,0.22); align-self: flex-end;
-    color: #c4b4ff; border: 1px solid rgba(130,90,230,0.2);
-  }
-  .chat-bubble.assistant {
-    background: rgba(255,255,255,0.05); align-self: flex-start;
-    color: #b0b0d4; border: 1px solid rgba(255,255,255,0.07);
-  }
-  .bubble-time { font-size: 10px; color: #40406a; margin-top: 4px; display: block; }
-  .chat-empty, .notices-empty {
-    font-size: 12px; color: #404068; text-align: center;
-    letter-spacing: 1px; margin-top: 24px;
-  }
-
-  /* ── Notices feed ──────────────────────────────── */
-  .notice-entry {
-    padding: 10px 12px; border-radius: 10px; border-left: 3px solid #28285a;
-    background: rgba(255,255,255,0.03);
-    font-size: 12px; color: #8888c0; line-height: 1.65; word-break: break-word;
-    margin-bottom: var(--gap-section);
-    animation: driftIn var(--dur-item) var(--ease-soft) both;
-  }
-  .notice-entry.unread { border-left-color: #7755cc; color: #b0b0d4; }
-  .notice-entry.urgent { border-left-color: #cc3355; }
-  .notice-time { font-size: 10px; color: #404068; display: block; margin-bottom: 4px; }
-
-  /* ── Spinner ───────────────────────────────────── */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { background: var(--win); color: var(--text); font: 14px/1.5 var(--font-ui);
+    -webkit-font-smoothing: antialiased; overflow: hidden;
+    display: grid; grid-template-columns: 228px minmax(0, 1fr); }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--star); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  kbd { font: 500 11px var(--font-mono); padding: 1px 6px; border-radius: 5px; background: var(--win-3);
+    border: 1px solid var(--line-2); color: var(--text-2); }
+  svg { flex: none; display: block; }
+  /* face / ascii render modes draw their own full-window canvas behind the shell */
+  canvas#vesper-canvas { position: fixed; inset: 0; z-index: 0; display: block; }
+  #nav, #view { position: relative; z-index: 2; }
+  body[data-page="home"]:not([data-render="orb"]) #view,
+  body[data-page="home"]:not([data-render="orb"]) #left-rail { background: transparent; }
+  body:not([data-render="orb"]) .sky { display: none; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .spin-inline {
-    display: inline-block; width: 10px; height: 10px;
-    border: 2px solid rgba(119,85,204,0.25); border-top-color: #9977dd;
-    border-radius: 50%; animation: spin 0.65s linear infinite;
-    vertical-align: middle; margin-left: 4px;
-  }
+  @keyframes paneIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes rise { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
+  @keyframes blink { 50% { opacity: 0; } }
+  @keyframes eq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
+  @keyframes drift { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
-  /* ── HUD clock ─────────────────────────────────── */
-  #hud-clock {
-    position: fixed; top: 18px; right: 56px;
-    text-align: right; pointer-events: none; z-index: 5;
-  }
-  #clock-time {
-    font-size: 22px; color: #6655aa; letter-spacing: 2px;
-    font-weight: 300; font-variant-numeric: tabular-nums;
-  }
-  #clock-date {
-    font-size: var(--fs-2xs); color: var(--text-faint); letter-spacing: var(--track-label);
-    text-transform: uppercase; margin-top: 3px;
-  }
+  /* ── navigation ── */
+  #nav { display: flex; flex-direction: column; min-height: 0; background: var(--nav); padding: 14px 10px 12px; }
+  .nav-presence { display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; }
+  #orb-mini { width: 44px; height: 44px; flex: none; margin: -4px -2px -4px -6px; }
+  .np-name { font: 600 16px var(--font-display); letter-spacing: -.01em; line-height: 1.1; }
+  #nav-state { font-size: 12.5px; color: var(--text-3); }
+  #tab-rail { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px;
+    scrollbar-width: thin; scrollbar-color: var(--win-3) transparent; }
+  .tab-group { margin: 16px 10px 4px; font-size: 12px; color: var(--text-3); font-weight: 500; }
+  #tab-rail > .tab-group:first-child { margin-top: 4px; }
+  .ptab { display: flex; align-items: center; gap: 11px; width: 100%; padding: 8px 10px; border-radius: 8px;
+    color: var(--text-2); font-weight: 500; text-align: left; transition: background .15s, color .15s; }
+  .ptab:hover:not(:disabled) { background: var(--win-3); color: var(--text); }
+  .ptab.active { background: var(--win-3); color: var(--text); }
+  .ptab.active svg { color: var(--star); }
+  #notice-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px;
+    background: var(--star); color: var(--on-star); font-size: 11.5px; font-weight: 700; display: none; place-items: center; }
+  #notice-badge.visible { display: grid; }
+  .nav-foot { padding: 12px 8px 0; border-top: 1px solid var(--line); }
+  #killswitch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  #killswitch-row b { display: block; font-weight: 600; font-size: 13px; }
+  #killswitch-row small { display: block; color: var(--text-3); font-size: 12px; line-height: 1.3; }
+  #pause-toggle { position: relative; width: 40px; height: 24px; flex: none; border-radius: 12px;
+    background: var(--star); border: 1px solid transparent; transition: background .2s; }
+  #pause-toggle::after { content: ''; position: absolute; top: 2px; left: 18px; width: 18px; height: 18px; border-radius: 50%;
+    background: var(--on-star); transition: left .25s var(--ease), background .2s; }
+  #pause-toggle.active { background: var(--win-3); border-color: var(--line-2); }
+  #pause-toggle.active::after { left: 2px; background: var(--text-2); }
 
-  /* ── Calendar events ────────────────────────────── */
-  .cal-event {
-    padding: 10px 12px; border-radius: 10px; border-left: 3px solid #3344aa;
-    background: rgba(255,255,255,0.03); margin-bottom: var(--gap-section);
-    font-size: 12px; color: #8888c0; line-height: 1.5; word-break: break-word;
-    animation: driftIn var(--dur-item) var(--ease-soft) both;
-  }
-  .cal-event-time { font-size: 10px; color: #404080; display: block; margin-bottom: 3px; }
-  .cal-event-title { color: #a0a0cc; }
+  /* ── page area ── */
+  #view { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--win); overflow: hidden; }
+  #pg-head { flex: none; padding: 28px 34px 0; }
+  body[data-page="home"] #pg-head { display: none; }
+  #pg-title { font: 600 28px/1.1 var(--font-display); letter-spacing: -.015em; }
+  #presence-remark { color: var(--text-2); margin-top: 6px; }
+  .ptab-content { display: none; flex: 1; min-height: 0; overflow-y: auto; flex-direction: column; gap: 24px;
+    padding: 22px 34px 40px; scrollbar-width: thin; scrollbar-color: var(--win-3) transparent; }
+  .ptab-content.active { display: flex; animation: paneIn .3s var(--ease) both; }
+  #ptab-home.active { display: grid; grid-template-columns: minmax(0, 1fr) 296px; gap: 0; padding: 0; overflow: hidden; }
 
-  /* ── Calendar grid (month / week) ────────────────── */
-  .cal-period { font-size: var(--fs-xs); color: var(--text-dim); text-align: center;
-    margin-bottom: 8px; letter-spacing: .04em; }
-  .cal-grid-month, .cal-grid-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
-  .cal-dow { font-size: var(--fs-2xs); color: var(--text-faint); text-align: center;
-    padding: 2px 0 4px; text-transform: uppercase; letter-spacing: .08em; }
-  .cal-cell { min-height: 78px; background: rgba(255,255,255,0.02); border-radius: var(--radius-sm);
-    padding: 4px 5px; cursor: pointer; border: 1px solid transparent; overflow: hidden; }
-  .cal-cell:hover { border-color: var(--line-dim); }
+  /* ── home ── */
+  .home-main { display: flex; flex-direction: column; min-height: 0; padding: 24px 32px 18px;
+    background: radial-gradient(70% 52% at 50% 34%, rgba(var(--mode-r), var(--mode-g), var(--mode-b), .10), transparent 72%); }
+  .hm-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px 20px; flex-wrap: wrap; }
+  #greet { font: 600 30px/1.1 var(--font-display); letter-spacing: -.02em; }
+  #greet-sub { color: var(--text-2); margin-top: 6px; }
+  .hm-meta { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 999px;
+    background: var(--win-2); border: 1px solid var(--line); font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+  #conn-status::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--text-3); margin-right: 7px; vertical-align: 1px; }
+  #conn-status.online::before { background: var(--ok); }
+  #conn-status.offline::before { background: var(--bad); }
+  #backend-readout { color: var(--text-3); }
+  #hud-clock { text-align: right; line-height: 1.2; }
+  #clock-time { display: block; font: 500 15px var(--font-mono); font-variant-numeric: tabular-nums; }
+  #clock-date { display: block; font-size: 12px; color: var(--text-3); }
+  #paused-chip { margin-top: 14px; padding: 9px 14px; border-radius: 10px; font-size: 13.5px;
+    background: rgba(255,123,123,.13); color: var(--text); }
+
+  .stage { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 4px; text-align: center; overflow: hidden; padding-block: 6px; }
+  .sky { position: relative; flex: none; width: clamp(240px, 52vh, 460px); aspect-ratio: 1; margin-block: -10px -18px; }
+  .sky canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #rail-state { font: 500 27px/1.15 var(--font-display); letter-spacing: -.012em;
+    color: rgb(var(--mode-r), var(--mode-g), var(--mode-b)); }
+  #rail-state-sub { color: var(--text-3); font-size: 13.5px; min-height: 21px; }
+  #chat-strip { width: min(640px, 100%); text-align: left; margin-top: 14px; min-height: 78px; max-height: 124px;
+    overflow: hidden; display: flex; flex-direction: column-reverse;
+    -webkit-mask-image: linear-gradient(180deg, transparent, #000 38%); mask-image: linear-gradient(180deg, transparent, #000 38%); }
+  .strip-line { flex-shrink: 0; margin: 3px 0; }
+  .strip-line .who { display: none; }
+  .strip-line.user { color: var(--text-3); font-size: 13.5px; }
+  .strip-line.assistant { font: 400 19px/1.45 var(--font-display); color: var(--text); }
+
+  .composer-wrap { position: relative; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+  #input-bar { display: flex; align-items: center; gap: 6px; width: min(680px, 100%); background: var(--win-2);
+    border: 1px solid var(--line-2); border-radius: 16px; padding: 6px 6px 6px 18px;
+    transition: border-color .25s, box-shadow .25s; }
+  #input-bar:focus-within { border-color: rgb(var(--mode-r), var(--mode-g), var(--mode-b));
+    box-shadow: 0 0 0 4px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .15); }
+  #input-text { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--text); font-size: 15px; height: 40px; }
+  ::placeholder { color: var(--text-3); opacity: 1; }
+  #send-btn { width: 40px; height: 40px; border-radius: 12px; background: var(--star); color: var(--on-star);
+    display: grid; place-items: center; flex: none; }
+  #send-btn:hover { filter: brightness(1.07); }
+
+  #confirm-card { position: absolute; bottom: calc(100% + 14px); left: 50%; transform: translateX(-50%);
+    width: min(430px, 100%); background: var(--win-2); border: 1px solid var(--line-2); border-radius: 16px;
+    box-shadow: 0 24px 70px rgba(5,5,20,.55); padding: 16px; display: grid; gap: 10px; z-index: 5;
+    text-align: left; animation: rise .4s var(--ease) both; }
+  #confirm-title { font-weight: 600; }
+  #confirm-tool { font: 400 12.5px var(--font-mono); background: var(--win-3); padding: 8px 10px; border-radius: 8px; color: var(--text); overflow-x: auto; white-space: nowrap; }
+  #confirm-args { font: 400 12px var(--font-mono); color: var(--text-3); word-break: break-all; }
+  #confirm-countdown { height: 3px; border-radius: 2px; background: var(--win-3); overflow: hidden; }
+  #confirm-countdown-fill { display: block; height: 100%; width: var(--p, 100%); background: var(--star); }
+  #confirm-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  #confirm-actions button { height: 34px; padding: 0 14px; border-radius: 8px; font-weight: 600; font-size: 13.5px; border: 1px solid var(--line-2); }
+  #confirm-actions button:hover { background: var(--win-3); }
+  #confirm-approve { background: var(--star); color: var(--on-star); border-color: transparent !important; }
+  #confirm-approve:hover { background: var(--star) !important; filter: brightness(1.07); }
+
+  /* ── right-now column ── */
+  #left-rail { border-left: 1px solid var(--line); padding: 24px 22px; overflow-y: auto; display: flex; flex-direction: column; gap: 24px;
+    background: var(--win); scrollbar-width: thin; scrollbar-color: var(--win-3) transparent; }
+  .rail-lbl { font: 600 13px var(--font-ui); color: var(--text-2); margin-bottom: 8px; }
+  .rail-val { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .rail-sub { color: var(--text-3); font-size: 12.5px; }
+  .next-title { color: var(--text); font-size: 15px; font-weight: 500; }
+  .ctx-note { display: flex; gap: 10px; align-items: flex-start; width: 100%; padding: 8px 0; text-align: left;
+    border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.4; color: var(--text); }
+  .ctx-note:first-child { border-top: 0; }
+  .ctx-note .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); margin-top: 7px; flex: none; }
+  .ctx-note.urgent .dot { background: var(--bad); }
+  .rail-eq { display: flex; align-items: flex-end; gap: 3px; height: 14px; margin: 5px 0 6px; }
+  .rail-eq span { width: 3px; height: 100%; border-radius: 2px; background: var(--star); animation: eq .9s ease-in-out infinite; }
+  .rail-eq span:nth-child(2) { animation-delay: .15s; } .rail-eq span:nth-child(3) { animation-delay: .3s; }
+  .rail-eq span:nth-child(4) { animation-delay: .45s; } .rail-eq span:nth-child(5) { animation-delay: .6s; }
+  #tool-ticker { display: flex; flex-direction: column; gap: 2px; min-height: 18px; }
+  #tool-ticker:empty::after { content: 'Nothing running.'; color: var(--text-3); font-size: 12.5px; }
+  .tool-line { font: 400 12px var(--font-mono); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: drift .4s var(--ease) both; }
+  .tool-line.done { color: var(--text-3); }
+
+  /* ── module panes: the same markup, as plain sections with hairlines ── */
+  .mod-card { display: flex; flex-direction: column; flex: none; min-height: 0; }
+  .mod-card.grow { flex: 1; }
+  .mod-card.grow > .mod-card-body { display: flex; flex-direction: column; overflow: hidden; }
+  .mod-card.grow > .mod-card-body > * { flex: 1; min-height: 0; overflow-y: auto; }
+  .mod-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 0 10px; }
+  .mod-card-actions { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; }
+  .mod-card-note { color: var(--text-3); font-size: 12.5px; }
+  .mod-row { display: flex; flex: none; gap: 30px; min-height: 0; }
+  .mod-row > .mod-card { flex: 1; min-width: 0; }
+  .panel-row-label, .settings-field-label { font: 600 13px var(--font-ui); color: var(--text-2); }
+  .settings-field-label { margin-bottom: 5px; }
+  .panel-row { display: flex; flex-direction: column; gap: 8px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .panel-row:first-child { border-top: 0; }
+  .panel-row-header { display: flex; align-items: center; justify-content: space-between; }
+  .panel-output { font-size: 14px; color: var(--text); line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+  .pane-empty, .chat-empty, .notices-empty { color: var(--text-2); line-height: 1.6; padding: 14px 0; }
+  .pane-empty.err { color: var(--bad); }
+  .pane-err-detail { display: block; margin-top: 6px; font-size: 12px; color: var(--text-3); word-break: break-word; }
+  .spin-inline { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--line-2); border-top-color: var(--star);
+    border-radius: 50%; animation: spin .7s linear infinite; vertical-align: middle; margin-left: 4px; }
+
+  .pill-btn { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-2); color: var(--text);
+    font-weight: 600; font-size: 12.5px; white-space: nowrap; transition: background .15s; }
+  .pill-btn:hover { background: var(--win-3); }
+  .pill-btn:active { background: var(--win-2); }
+  #feed-clearall:hover { color: var(--bad); }
+  .search-bar { display: flex; align-items: center; background: var(--win-2); border: 1px solid var(--line-2);
+    border-radius: 10px; overflow: hidden; transition: border-color .2s, box-shadow .2s; }
+  .search-bar:focus-within { border-color: var(--star); box-shadow: 0 0 0 3px var(--star-soft); }
+  .search-bar input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; padding: 10px 14px; color: var(--text); font-size: 14px; }
+  .search-bar-btn { align-self: stretch; padding: 0 16px; background: var(--star); color: var(--on-star); font-weight: 600; white-space: nowrap; }
+  .search-bar-btn:hover { filter: brightness(1.07); }
+
+  /* notices */
+  #notices-list { display: flex; flex-direction: column; }
+  .notice-entry { position: relative; padding: 15px 84px 15px 26px; border-top: 1px solid var(--line); color: var(--text-2); line-height: 1.5; word-break: break-word; animation: drift .4s var(--ease) both; }
+  .notice-entry:first-child { border-top: 0; }
+  .notice-entry::before { content: ''; position: absolute; left: 2px; top: 22px; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--line-2); }
+  .notice-entry.unread { color: var(--text); }
+  .notice-entry.unread::before { background: var(--star); border-color: transparent; }
+  .notice-entry.urgent::before { background: var(--bad); border-color: transparent; }
+  .notice-time { display: block; color: var(--text-3); font-size: 12.5px; margin-bottom: 3px; }
+  .notice-acts { position: absolute; top: 11px; right: 0; display: flex; gap: 2px; }
+  .notice-dismiss { width: 32px; height: 32px; border-radius: 8px; color: var(--text-3); font-size: 16px; line-height: 1; }
+  .notice-dismiss:hover { background: var(--win-3); color: var(--text); }
+  .notice-dismiss.del:hover { color: var(--bad); }
+  #feed-count { color: var(--star); margin-left: 6px; font-weight: 500; }
+
+  /* conversation */
+  #chat-history { display: flex; flex-direction: column; gap: 18px; max-width: 680px; }
+  .chat-bubble { max-width: 62ch; line-height: 1.6; word-break: break-word; animation: drift .4s var(--ease) both; }
+  .chat-bubble .who { display: block; font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+  .chat-bubble.assistant .who { color: var(--star); }
+  .bubble-time { color: var(--text-3); font-size: 12px; margin-left: 8px; font-weight: 400; }
+
+  /* calendar */
+  .cal-period { text-align: center; color: var(--text-2); font-weight: 600; margin-bottom: 10px; }
+  .cal-grid-month, .cal-grid-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+  .cal-dow { font-size: 12px; color: var(--text-3); text-align: center; padding: 2px 0 4px; }
+  .cal-cell, .cal-wcol { background: var(--win-2); border-radius: 10px; border: 1px solid transparent; cursor: pointer; overflow: hidden; transition: border-color .15s; }
+  .cal-cell { min-height: 84px; padding: 6px 7px; }
+  .cal-wcol { min-height: 130px; padding: 7px; }
+  .cal-cell:hover, .cal-wcol:hover { border-color: var(--line-2); }
   .cal-cell.dim { opacity: .4; }
-  .cal-cell.today { border-color: var(--core); }
-  .cal-cell.sel { border-color: var(--accent); }
-  .cal-cell-num { font-size: var(--fs-2xs); color: var(--text-dim); display: block; margin-bottom: 3px; }
-  .cal-cell.today .cal-cell-num { color: var(--text); }
-  .cal-chip { font-size: var(--fs-2xs); line-height: 1.4; color: var(--text); background: var(--core-dim);
-    border-radius: 3px; padding: 1px 4px; margin-bottom: 2px; white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis; }
-  .cal-chip.allday { background: rgba(200, 230, 76, 0.14); }
-  .cal-more { font-size: var(--fs-2xs); color: var(--text-faint); padding-left: 4px; }
-  .cal-wcol { min-height: 120px; background: rgba(255,255,255,0.02); border-radius: var(--radius-sm);
-    padding: 5px; cursor: pointer; border: 1px solid transparent; }
-  .cal-wcol:hover { border-color: var(--line-dim); }
-  .cal-wcol.today { border-color: var(--core); }
-  .cal-wcol.sel { border-color: var(--accent); }
-  .cal-wcol-head { font-size: var(--fs-2xs); color: var(--text-faint); text-align: center; margin-bottom: 4px; }
-  .cal-wcol-head b { display: block; color: var(--text-dim); font-size: var(--fs-xs); }
-  .cal-wcol.today .cal-wcol-head b { color: var(--text); }
-  .cal-wchip { font-size: var(--fs-2xs); line-height: 1.4; color: var(--text); background: var(--core-dim);
-    border-radius: 3px; padding: 1px 4px; margin-bottom: 2px; }
-  .cal-daydetail { margin-top: 10px; padding: 9px 11px; background: rgba(255,255,255,0.02);
-    border-radius: var(--radius-sm); border-left: 2px solid var(--accent); }
-  .cal-daydetail h4 { font-size: var(--fs-xs); color: var(--text); margin: 0 0 5px; }
-  .cal-daydetail .row { font-size: var(--fs-2xs); color: var(--text-dim); margin-bottom: 3px; }
+  .cal-cell.today, .cal-wcol.today { border-color: var(--star); }
+  .cal-cell.sel, .cal-wcol.sel { border-color: var(--text-2); }
+  .cal-cell-num { display: block; font-size: 12px; color: var(--text-2); margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+  .cal-cell.today .cal-cell-num { color: var(--star); font-weight: 700; }
+  .cal-wcol-head { font-size: 12px; color: var(--text-3); text-align: center; margin-bottom: 5px; }
+  .cal-wcol-head b { display: block; color: var(--text-2); font-size: 13px; }
+  .cal-wcol.today .cal-wcol-head b { color: var(--star); }
+  .cal-chip, .cal-wchip { font-size: 11.5px; line-height: 1.4; color: var(--text); background: var(--star-soft); border-radius: 4px; padding: 1px 5px; margin-bottom: 2px; }
+  .cal-chip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cal-chip.allday { background: rgba(95,212,176,.16); }
+  .cal-more { font-size: 11.5px; color: var(--text-3); padding-left: 4px; }
+  .cal-daydetail { margin-top: 12px; padding: 12px 14px; background: var(--win-2); border-radius: 10px; }
+  .cal-daydetail h4 { font-size: 13px; margin-bottom: 6px; }
+  .cal-daydetail .row { font-size: 12.5px; color: var(--text-2); margin-bottom: 3px; }
   .cal-daydetail .row b { color: var(--text); }
+  .cal-event { display: flex; flex-direction: column; gap: 2px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 14px; word-break: break-word; animation: drift .4s var(--ease) both; }
+  .cal-event:first-child { border-top: 0; }
+  .cal-event-time { color: var(--text-3); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .cal-event-title { color: var(--text); }
+  .task-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .task-check { width: 20px; height: 20px; flex: none; border: 1.5px solid var(--line-2); border-radius: 50%; display: grid; place-items: center; font-size: 12px; }
+  .task-name { color: var(--text); }
+  .task-row.done .task-check { border-color: var(--ok); color: var(--ok); }
+  .task-row.done .task-name { color: var(--text-3); text-decoration: line-through; }
 
-  /* ── Settings panel ─────────────────────────────── */
-  .settings-field-label {
-    font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase;
-    color: #6868a4; font-weight: 600; margin-bottom: 5px;
-  }
-  .settings-input, .settings-select {
-    width: 100%; background: rgba(14,14,34,0.9); border: 1px solid #28285a;
-    border-radius: 8px; padding: 8px 12px; color: #c0c0e8;
-    font-family: inherit; font-size: 13px; outline: none;
-    transition: border-color var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft);
-  }
-  .settings-input:focus, .settings-select:focus {
-    border-color: #7755cc; box-shadow: 0 0 0 2px rgba(119,85,204,0.12);
-  }
-  .settings-select option { background: #0d0d22; }
-  .settings-save-hint {
-    font-size: 10px; color: #3d3d6a; margin-top: 3px; letter-spacing: 0.5px;
-    height: 14px; transition: color var(--dur-soft) var(--ease-soft);
-  }
-  .settings-save-hint.saved { color: #66cc44; }
-  .app-icon { width: 16px; height: 16px; flex-shrink: 0; border-radius: 3px; object-fit: contain; }
+  /* tables */
+  #jobs-table, #hb-table { color: var(--text); font-size: 13.5px; }
+  #jobs-table th, #hb-table th { color: var(--text-3) !important; font-weight: 500; font-size: 12.5px; }
+  #jobs-table td, #hb-table td { border-top: 1px solid var(--line); padding: 11px 12px 11px 0; }
+  #jobs-table a { color: var(--text); } #jobs-table a:hover { color: var(--star); }
+  #jobs-table tbody tr:hover, #hb-table tbody tr:hover { background: rgba(255,255,255,.025); }
+  #jobs-status-filter, #jobs-text-filter, #jobs-refresh-btn { height: 34px; }
 
-  /* Config accordion: each section is a soft card (not a hairline-separated
-     row) so the settings list reads as grouped panels, with an open-state
-     accent tint and a pill chevron. */
-  .acc-section {
-    margin-bottom: 10px; border-radius: var(--radius-md);
-    border: 1px solid var(--glass-border); background: rgba(255,255,255,0.02);
-    overflow: hidden;
-    transition: border-color var(--dur-soft) var(--ease-soft),
-      background var(--dur-soft) var(--ease-soft);
-  }
-  .acc-section:hover { border-color: rgba(106,79,200,0.32); }
-  .acc-section:has(.acc-head.open) {
-    background: rgba(106,79,200,0.05); border-color: rgba(106,79,200,0.40);
-  }
-  .acc-head {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 14px 16px; cursor: pointer; user-select: none;
-  }
-  .acc-head:hover { background: rgba(255,255,255,0.03); }
-  .acc-name {
-    font-size: var(--fs-xs); letter-spacing: var(--track-label); text-transform: uppercase;
-    color: #a0a0cc; font-weight: 600;
-    transition: color var(--dur-soft) var(--ease-soft);
-  }
-  .acc-head.open .acc-name { color: #c6bcf0; }
-  .acc-chev {
-    color: var(--accent); font-size: 11px; line-height: 1;
-    width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center;
-    border-radius: 999px; border: 1px solid transparent;
-    transition: transform 0.2s var(--ease-soft), background var(--dur-soft) var(--ease-soft),
-      border-color var(--dur-soft) var(--ease-soft);
-  }
-  .acc-head.open .acc-chev {
-    transform: rotate(90deg);
-    background: rgba(200,230,76,0.08); border-color: rgba(200,230,76,0.30);
-  }
-  .acc-body { display: none; padding: 2px 16px 16px; }
+  /* settings */
+  .settings-input, .settings-select, .app-alias-input { background: var(--win-2); border: 1px solid var(--line-2); border-radius: 8px;
+    padding: 7px 11px; color: var(--text); outline: none; width: 100%; font-size: 13.5px; transition: border-color .2s, box-shadow .2s; }
+  .settings-input:focus, .settings-select:focus, .app-alias-input:focus { border-color: var(--star); box-shadow: 0 0 0 3px var(--star-soft); }
+  .settings-select option { background: var(--win-2); }
+  .settings-save-hint { color: var(--text-3); font-size: 12px; height: 16px; margin-top: 3px; transition: color .2s; }
+  .settings-save-hint.saved { color: var(--ok); }
+  .acc-section { border-top: 1px solid var(--line); }
+  .acc-section:first-child { border-top: 0; }
+  .acc-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 0; cursor: pointer; user-select: none; }
+  .acc-name { font-weight: 600; font-size: 14.5px; color: var(--text); }
+  .acc-chev { color: var(--text-3); font-size: 12px; transition: transform .2s var(--ease); }
+  .acc-head.open .acc-chev { transform: rotate(90deg); color: var(--star); }
+  .acc-body { display: none; padding: 0 0 18px; }
   .acc-body.open { display: block; }
+  .apps-col-list { display: flex; flex-direction: column; overflow-y: auto; max-height: 280px; }
+  .app-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+  .app-row-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .app-row .pill-btn { height: 26px; padding: 0 9px; font-size: 12px; }
+  .app-alias-input { width: 110px; }
+  .app-icon { width: 16px; height: 16px; border-radius: 3px; object-fit: contain; }
+  .profile-chip { display: inline-block; font-size: 12.5px; color: var(--text); background: var(--win-3); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; margin: 3px 4px 0 0; }
 
-  /* ── Apps panel ──────────────────────────────────── */
-  .apps-col-list {
-    overflow-y: auto; max-height: 260px;
-    display: flex; flex-direction: column; gap: var(--gap-section);
+  /* boot checklist */
+  #boot-checklist { position: fixed; left: 250px; bottom: 18px; z-index: 40; font: 400 12px var(--font-mono);
+    pointer-events: none; transition: opacity .6s var(--ease); background: var(--win-2); border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 14px; }
+  #boot-checklist[data-dissolving="1"] { opacity: 0; }
+  .boot-row { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; opacity: 0; animation: drift .36s var(--ease) forwards; }
+  .boot-mark { width: 10px; color: var(--text-3); }
+  .boot-label { color: var(--text); min-width: 92px; }
+  .boot-detail { color: var(--text-3); }
+  .boot-row[data-status="ok"] .boot-mark { color: var(--ok); }
+  .boot-row[data-status="fail"] .boot-mark, .boot-row[data-status="fail"] .boot-label { color: var(--bad); }
+  .boot-error { color: var(--bad); margin: 2px 0 8px 18px; }
+
+  /* ── mini capsule (speaking popup): the page is the pill, edge to edge ── */
+  body.mini > *:not(#mini-capsule) { display: none !important; }
+  body:not(.mini) #mini-capsule { display: none !important; }
+  body.mini { background: #100e16; display: block; }
+  #mini-capsule { position: fixed; inset: 0; background: transparent; }
+  .mc-pill { display: flex; align-items: center; gap: 10px; width: 100%; height: 100%; padding: 0 16px; border-radius: 8px;
+    background: linear-gradient(135deg, #1c1826, #100e16); border: 1px solid rgba(200,200,255,.22); }
+  .mc-pill > * { opacity: 0; transform: translateX(10px); transition: opacity .26s ease, transform .38s cubic-bezier(.22,.9,.32,1); }
+  body.mini-show .mc-pill > * { opacity: 1; transform: none; }
+  .mc-orb { width: 28px; height: 28px; border-radius: 50%; flex: none;
+    background: radial-gradient(circle at 35% 30%, #fff, #a9b8e0 45%, #4a5a8a 100%); box-shadow: 0 0 14px 2px rgba(220,232,255,.4); }
+  .mc-bars { display: flex; align-items: center; gap: 3px; height: 20px; flex: none; }
+  .mc-bars span { width: 3px; border-radius: 2px; background: #dce8ff; opacity: .85; height: 4px; }
+  .mc-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; margin-left: auto; background: #dce8ff; box-shadow: 0 0 6px 2px rgba(220,232,255,.5); }
+  body[data-state="listening"] .mc-bars span { animation: mcBreathe 1.8s ease-in-out infinite; background: #c8e64c; }
+  body[data-state="listening"] .mc-bars span:nth-child(2) { animation-delay: .3s; }
+  body[data-state="listening"] .mc-bars span:nth-child(3) { animation-delay: .6s; }
+  body[data-state="listening"] .mc-dot { background: #c8e64c; box-shadow: 0 0 6px 2px rgba(200,230,76,.55); }
+  @keyframes mcBreathe { 0%,100% { height: 5px; opacity: .5; } 50% { height: 11px; opacity: 1; } }
+  body[data-state="thinking"] .mc-orb { animation: mcOrbPulse 1.6s ease-in-out infinite; background: radial-gradient(circle at 35% 30%, #ffd24a, #ff5a2e 55%, #7a2410 100%); box-shadow: 0 0 14px 2px rgba(255,90,46,.5); }
+  body[data-state="thinking"] .mc-bars span { background: #ff5a2e; opacity: .45; }
+  body[data-state="thinking"] .mc-dot { background: #ff5a2e; box-shadow: 0 0 6px 2px rgba(255,90,46,.55); }
+  @keyframes mcOrbPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+  body[data-state="speaking"] .mc-orb { background: radial-gradient(circle at 35% 30%, #ff7fe0, #b84fff 55%, #4a1a7a 100%); box-shadow: 0 0 14px 2px rgba(184,79,255,.5); }
+  body[data-state="speaking"] .mc-bars span { animation: mcJump .85s ease-in-out infinite; background: #b84fff; }
+  body[data-state="speaking"] .mc-bars span:nth-child(2) { animation-delay: .15s; }
+  body[data-state="speaking"] .mc-bars span:nth-child(3) { animation-delay: .3s; }
+  body[data-state="speaking"] .mc-bars span:nth-child(4) { animation-delay: .45s; }
+  body[data-state="speaking"] .mc-dot { background: #b84fff; box-shadow: 0 0 6px 2px rgba(184,79,255,.55); }
+  @keyframes mcJump { 0%,100% { height: 4px; } 50% { height: 19px; } }
+
+  /* ── narrower windows ── */
+  @media (max-width: 1000px) {
+    #ptab-home.active { display: block; overflow-y: auto; }
+    .home-main { min-height: 640px; }
+    #left-rail { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+    .mod-row { flex-direction: column; gap: 22px; }
   }
-  .app-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.03);
-    border: 1px solid #1c1c42;
-    animation: driftIn var(--dur-item) var(--ease-soft) both;
+  @media (max-width: 860px) {
+    body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    #nav { flex-direction: row; align-items: center; overflow-x: auto; padding: 6px; gap: 2px; }
+    .nav-presence { padding: 0 6px; flex: none; } .nav-presence > div { display: none; }
+    #tab-rail { flex-direction: row; overflow: visible; flex: none; }
+    .tab-group, .ptab span, .nav-foot small, .nav-foot b { display: none; }
+    #notice-badge.visible { position: absolute; top: 2px; right: 2px; min-width: 16px; height: 16px; font-size: 10px; padding: 0 4px; }
+    .ptab { width: auto; padding: 9px 11px; position: relative; }
+    .nav-foot { border: 0; padding: 0 6px; flex: none; }
+    .ptab-content { padding: 20px 18px 32px; } #pg-head { padding: 22px 18px 0; }
+    .home-main { padding: 18px 16px 14px; }
   }
-  .app-row-name {
-    font-size: 12px; color: #a0a0cc; white-space: nowrap; overflow: hidden;
-    text-overflow: ellipsis; flex: 1;
-  }
-  .app-row .pill-btn { padding: 4px 10px; font-size: 10px; flex-shrink: 0; }
-  .app-alias-input {
-    width: 70px; background: rgba(14,14,34,0.9); border: 1px solid #28285a;
-    border-radius: 6px; padding: 4px 8px; color: #c0c0e8; font-family: inherit;
-    font-size: 11px; outline: none; flex-shrink: 0;
-  }
-
-  /* ── Shared chip style (Activity awareness, Job alerts) ──────────── */
-  .profile-chip {
-    display: inline-block; font-size: var(--fs-xs); color: var(--text);
-    background: rgba(106,79,200,0.16); border: 1px solid var(--line-dim);
-    border-radius: 999px; padding: 2px 8px; margin: 2px 4px 0 0;
-  }
-
-/* SOUL-canon chrome — mechanical console around the orb. Tokens live in
-   the :root block above; everything below is layout/behavior on top. */
-/* faint scanline field — restrained, disabled under reduced motion */
-body::after {
-  content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 4;
-  background: repeating-linear-gradient(to bottom,
-    transparent 0 2px, rgba(255,255,255,0.012) 2px 3px);
-}
-@media (prefers-reduced-motion: reduce) { body::after { display: none; } }
-
-/* wordmark + status readouts go mono — instrument labels, not prose */
-#name { font-family: var(--font-mono); color: #9ba0b0; letter-spacing: 10px; }
-#clock-time { font-family: var(--font-mono); }
-#clock-date { font-family: var(--font-mono); }
-
-/* input bar: rectangular, hairline steel — console, not chat app */
-#input-text {
-  border-radius: 6px; background: rgba(10,10,16,0.92);
-  border: 1px solid var(--line-dim); font-family: var(--font-mono);
-  font-size: 13px; color: var(--text);
-}
-#input-text:focus { border-color: var(--core); box-shadow: 0 0 0 3px rgba(106,79,200,0.10); }
-#input-text::placeholder { color: var(--text-faint); }
-#send-btn {
-  border-radius: 6px; border: 1px solid var(--line-dim);
-  background: rgba(14,14,22,0.92); color: var(--text-dim);
-}
-#send-btn:hover {
-  border-color: var(--core); color: #b9a5f5;
-  background: rgba(106,79,200,0.15); box-shadow: none;
-}
-
-/* drawer chrome: glass surface, accent only on the active tab */
-#panel-edge {
-  background: var(--glass-bg-raise); border-color: var(--glass-border);
-  color: var(--text-dim); border-radius: var(--radius-md);
-  backdrop-filter: blur(var(--glass-blur)); -webkit-backdrop-filter: blur(var(--glass-blur));
-  transition: color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft),
-    border-color var(--dur-soft) var(--ease-soft), transform var(--dur-soft) var(--ease-soft);
-}
-#panel-edge:hover { color: var(--accent); background: rgba(200,230,76,0.10); border-color: #4a4f3a; transform: translateY(-1px); }
-#side-panel { background: var(--glass-bg-raise); border-left: 1px solid var(--glass-border); }
-#tab-rail { background: rgba(255,255,255,0.04); border: 1px solid var(--glass-border); border-radius: var(--radius-md);
-}
-.ptab { border-radius: var(--radius-sm); font-family: var(--font-mono); letter-spacing: 0.08em; }
-.ptab.active {
-  color: rgb(var(--mode-r), var(--mode-g), var(--mode-b)) !important;
-  border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.55) !important;
-  background: rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.12) !important;
-}
-#notice-badge { background: rgb(var(--mode-r), var(--mode-g), var(--mode-b)); }
-#notice-badge.visible::after { content: ''; position: absolute; top: 50%; left: 50%;
-  width: 3px; height: 3px; margin: -1.5px 0 0 -1.5px; border-radius: 50%;
-  background: #fff; opacity: .85; animation: electron-orbit 2.4s linear infinite; }
-@media (prefers-reduced-motion: reduce) { #notice-badge.visible::after { animation: none; } }
-
-/* Rails */
-#confirm-card { position:absolute; left:50%; bottom:120px; transform:translateX(-50%);
-  background:var(--glass-bg-raise); border:1px solid var(--glass-border);
-  border-radius:var(--radius-lg);
-  backdrop-filter: blur(var(--glass-blur)); -webkit-backdrop-filter: blur(var(--glass-blur));
-  padding:16px 22px; z-index:40; min-width:300px; text-align:center;
-  box-shadow: 0 20px 70px rgba(0,0,0,.5); }
-#confirm-title { font-family:var(--font-mono); font-size:var(--fs-2xs); letter-spacing:var(--track-label);
-  color:var(--text-dim); margin-bottom:6px; }
-#confirm-tool { font-family:var(--font-mono); color:#b9a5f5; font-size:var(--fs-base); }
-#confirm-args { font-family:var(--font-mono); color:var(--text-dim); font-size:var(--fs-2xs);
-  margin:4px 0 10px; word-break:break-all; }
-#confirm-countdown { height:2px; background:var(--line-dim); margin-bottom:12px; border-radius: 2px; overflow: hidden; }
-#confirm-countdown-fill { height:100%; width:100%; background:var(--accent); transition:width .1s linear; }
-#confirm-actions { display:flex; gap:10px; justify-content:center; }
-#confirm-actions button { padding:6px 18px; border-radius:999px; border:1px solid var(--line);
-  background:transparent; color:var(--text); cursor:pointer; font-size:var(--fs-xs);
-  font-family:var(--font-mono); letter-spacing:var(--track-label);
-  transition: background var(--dur-soft) var(--ease-soft), border-color var(--dur-soft) var(--ease-soft); }
-#confirm-approve { border-color:var(--accent); color:var(--accent); }
-#confirm-actions button:hover { background:rgba(255,255,255,.08); }
-#pause-toggle { position:absolute; top:18px; left:18px; z-index:30; background:transparent;
-  border:1px solid var(--line-dim); color:var(--text-dim); border-radius:999px;
-  padding:4px 9px; cursor:pointer;
-  transition: border-color var(--dur-soft) var(--ease-soft), color var(--dur-soft) var(--ease-soft); }
-#pause-toggle:hover { border-color:var(--line); color:var(--text); }
-#pause-toggle.active { border-color:var(--danger); color:var(--danger); }
-#paused-chip { position:absolute; top:22px; left:60px; z-index:30; color:var(--danger);
-  font-family:var(--font-mono); font-size:var(--fs-2xs); letter-spacing:var(--track-label); }
-body.paused #conn-status { display:none; }
-#usage-readout { position:absolute; left:18px; bottom:18px; z-index:30; color:var(--text-dim);
-  font-size:var(--fs-2xs); letter-spacing:var(--track-label); font-family:var(--font-mono); }
-#conn-status { position:absolute; top:22px; left:64px; z-index:30; color:var(--text-dim);
-  font-size:var(--fs-2xs); letter-spacing:var(--track-label); font-family:var(--font-mono); }
-#conn-status.online { color: var(--conn-online); }
-#conn-status.offline { color: var(--conn-offline); }
-#boot-checklist {
-  position: fixed; top: 56px; left: 22px; z-index: 40;
-  font-family: var(--font-mono); font-size: var(--fs-2xs);
-  letter-spacing: var(--track-label); text-transform: uppercase;
-  pointer-events: none; transition: opacity 620ms var(--ease-soft);
-}
-#boot-checklist[data-dissolving="1"] { opacity: 0; }
-.boot-row {
-  display: flex; align-items: baseline; gap: 8px;
-  margin-bottom: 6px; opacity: 0;
-  animation: bootIn 360ms var(--ease-soft) forwards;
-}
-@keyframes bootIn {
-  from { opacity: 0; transform: translateX(-6px); }
-  to   { opacity: 1; transform: none; }
-}
-.boot-mark  { width: 10px; color: var(--core); }
-.boot-label { color: var(--text); min-width: 92px; }
-.boot-detail{ color: var(--text-dim); }
-.boot-row[data-status="ok"]   .boot-mark  { color: var(--accent); }
-.boot-row[data-status="fail"] .boot-mark  { color: var(--danger); }
-.boot-row[data-status="fail"] .boot-label { color: var(--danger); }
-.boot-row[data-status="skip"] .boot-mark  { color: var(--text-faint); }
-.boot-error {
-  color: var(--danger); margin: 2px 0 8px 18px;
-  text-transform: none; letter-spacing: 0;
-}
-@media (prefers-reduced-motion: reduce) {
-  .boot-row { animation: none; opacity: 1; }
-}
-#tool-ticker { position:absolute; right:18px; bottom:56px; z-index:30; color:var(--text-dim);
-  font-size:var(--fs-2xs); letter-spacing:var(--track-label); font-family:var(--font-mono);
-  opacity:0; transition:opacity var(--dur-soft) var(--ease-soft); max-width:40vw; overflow:hidden;
-  text-overflow:ellipsis; white-space:nowrap; }
-.notice-entry { position:relative; padding-right:26px; }
-.notice-dismiss { position:absolute; top:4px; right:4px; background:transparent; border:none;
-  color:var(--text-dim); font-size:14px; cursor:pointer; line-height:1; padding:2px 5px; }
-.notice-dismiss:hover { color:var(--text); }
-[hidden] { display:none !important; }
-
-/* ═══ Perimeter Bridge HUD — everything upfront, drawer → modules overlay ═══ */
-
-/* corner brackets — softened into rounded frame marks */
-.hud-cb { position: fixed; width: 22px; height: 22px; border: 1px solid rgba(255,255,255,.10);
-  z-index: 5; pointer-events: none; opacity: .75; }
-.hud-cb.tl { top: 14px; left: 14px; border-right: 0; border-bottom: 0; border-radius: 10px 0 0 0; }
-.hud-cb.tr { top: 14px; right: 14px; border-left: 0; border-bottom: 0; border-radius: 0 10px 0 0; }
-.hud-cb.bl { bottom: 14px; left: 14px; border-right: 0; border-top: 0; border-radius: 0 0 0 10px; }
-.hud-cb.br { bottom: 14px; right: 14px; border-left: 0; border-top: 0; border-radius: 0 0 10px 0; }
-
-/* top-left readouts — pushed clear of the .tl corner arc (which spans 14–48px) */
-#conn-status { top: 20px; left: 58px; }
-#backend-readout { position: fixed; top: 20px; left: 152px; z-index: 30;
-  font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: var(--track-label); color: var(--text-faint); }
-body.paused #conn-status { display: block; }
-
-/* rails — soft glass cards */
-#left-rail { position: fixed; left: 26px; top: 96px; width: 220px; z-index: 6;
-  font-family: var(--font-mono); display: flex; flex-direction: column; gap: var(--gap-loose);
-  padding: 20px; background: var(--glass-bg); border: 1px solid var(--glass-border);
-  border-radius: var(--radius-lg); backdrop-filter: blur(var(--glass-blur)); -webkit-backdrop-filter: blur(var(--glass-blur));
-  box-shadow: 0 12px 40px rgba(0,0,0,.28); }
-.rail-lbl { font-size: var(--fs-2xs); letter-spacing: var(--track-label); color: var(--text-dim); text-transform: uppercase; font-weight: 500; }
-.rail-val { font-size: var(--fs-md); color: var(--text); letter-spacing: var(--track-none); margin-top: 5px; font-weight: 600; }
-.rail-sub { font-size: var(--fs-xs); color: var(--text-faint); letter-spacing: var(--track-none); margin-top: 5px; line-height: 1.5; }
-.rail-hair { height: 1px; background: var(--line-dim); }
-#rail-state.listening { color: var(--accent); }
-#rail-state.thinking  { color: #a98ef0; }
-#rail-state.speaking  { color: #b7a6ec; }
-#rail-state.error     { color: var(--danger); }
-body.silenced #rail-state,
-body.silenced #rail-state-sub { color: var(--text-dim); }
-#usage-readout { position: static; font-size: 12px; }
-#killswitch-row { display: flex; align-items: center; justify-content: space-between; }
-#pause-toggle { position: static; padding: 4px 10px; font-family: var(--font-mono);
-  font-size: var(--fs-2xs); letter-spacing: var(--track-label); }
-#paused-chip { position: static; margin-top: 6px; font-size: var(--fs-2xs); }
-#feed-count { color: var(--accent); letter-spacing: .1em; }
-.notice-entry { padding-right: 44px; }
-.notice-acts { position: absolute; top: 3px; right: 2px; display: flex; }
-.notice-acts .notice-dismiss { position: static; padding: 2px 4px; font-size: 12px; }
-.notice-acts .notice-dismiss:hover { color: var(--accent); }
-.notice-acts .notice-dismiss.del:hover { color: var(--danger); }
-#feed-markall, #feed-clearall { font-size: 9px; padding: 4px 12px; }
-#feed-clearall:hover { color: var(--danger); border-color: var(--danger); }
-#tool-ticker { position: static; opacity: 1; max-width: none; white-space: normal;
-  overflow: visible; text-overflow: clip; min-height: 16px; }
-.tool-line { font-size: var(--fs-2xs); color: var(--text-dim); letter-spacing: var(--track-none); margin-top: 4px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  animation: driftIn var(--dur-item) var(--ease-soft) both; }
-.tool-line.done { color: var(--text-faint); }
-
-/* chat strip — column-reverse keeps the newest line visible while collapsed */
-#chat-strip { position: fixed; bottom: 64px; left: 50%; transform: translateX(-50%);
-  width: clamp(280px, calc(100vw - 560px), 620px); z-index: 8;
-  max-height: 64px; overflow: hidden;
-  display: flex; flex-direction: column-reverse;
-  -webkit-mask-image: linear-gradient(180deg, transparent, #000 40%);
-  mask-image: linear-gradient(180deg, transparent, #000 40%);
-  transition: max-height var(--dur-panel) var(--ease-soft); }
-#chat-strip:hover { max-height: 46vh; overflow-y: auto;
-  -webkit-mask-image: none; mask-image: none;
-  background: var(--glass-bg-raise); border: 1px solid var(--glass-border); padding: 12px 14px;
-  border-radius: var(--radius-lg); backdrop-filter: blur(var(--glass-blur)); -webkit-backdrop-filter: blur(var(--glass-blur));
-  box-shadow: 0 14px 50px rgba(0,0,0,.35);
-  scrollbar-width: thin; scrollbar-color: #2a2d36 transparent; }
-.strip-line { font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.55;
-  color: var(--text); margin: 3px 0; flex-shrink: 0; }
-.strip-line .who { font-size: var(--fs-2xs); letter-spacing: var(--track-label); margin-right: 8px; }
-.strip-line.user .who { color: #a98ef0; }
-.strip-line.assistant .who { color: var(--accent); }
-#input-bar { width: clamp(280px, calc(100vw - 560px), 620px); }
-
-/* modules launcher — bottom-right, quiet until needed */
-#panel-edge { top: auto; right: 26px; bottom: 22px; transform: none;
-  width: auto; height: auto; padding: 6px 12px; border-radius: 4px;
-  border: 1px solid var(--line-dim); border-right: 1px solid var(--line-dim);
-  font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: var(--track-label);
-  color: var(--text-dim); background: rgba(12,12,18,.9); }
-#notice-badge { top: -3px; right: -3px; }
-
-/* drawer → centered modules overlay (all IDs and handlers unchanged) */
-#side-panel { top: 50%; left: 50%; right: auto; bottom: auto;
-  width: min(780px, 92vw); height: min(74vh, 620px);
-  transform: translate(-50%, -50%) scale(0.94) translateY(10px);
-  border: 1px solid var(--glass-border); border-radius: var(--radius-lg);
-  background: var(--glass-bg-raise); backdrop-filter: blur(var(--glass-blur)); -webkit-backdrop-filter: blur(var(--glass-blur));
-  opacity: 0; pointer-events: none;
-  transition: opacity var(--dur-panel) var(--ease-soft), transform var(--dur-panel) var(--ease-soft);
-  box-shadow: 0 20px 90px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.05); }
-#side-panel.open { right: auto; opacity: 1; pointer-events: auto;
-  transform: translate(-50%, -50%) scale(1) translateY(0); }
-#panel-header { padding: 18px 16px 0 16px; }
-@media (prefers-reduced-motion: reduce) {
-  #side-panel { transition: opacity var(--dur-soft) ease; transform: translate(-50%, -50%) scale(1); }
-}
-
-/* narrow windows: slim the rail so the orb keeps its stage */
-@media (max-width: 1024px) {
-  #left-rail { width: 190px; }
-  #chat-strip, #input-bar { width: clamp(250px, calc(100vw - 470px), 620px); }
-}
-
-/* ═══ Task 9: Modules overlay — depth, rhythm, presence.
-   Panes still wore the old purple/blue theme; pull them onto the SOUL
-   tokens (steel hairlines, muted-purple core, one yellow-green accent per
-   pane) and give the overlay a heartbeat. All scoped to #side-panel. ═══ */
-
-/* presence strip — Vesper's state dot + a dry per-tab remark */
-#panel-presence { display: flex; align-items: center; gap: 9px;
-  padding: 11px 18px 2px; flex-shrink: 0; }
-/* Idle is a hard, quiet dot — no glow, no motion. The ring + orbiting
-   electron are reserved for active states, so the one always-on-screen HUD
-   element reads as "waiting" vs "engaged" at a glance. */
-#presence-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; position: relative;
-  background: var(--text-dim); box-shadow: none;
-  transition: background var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft); }
-#presence-dot::before { content: ''; position: absolute; top: 50%; left: 50%;
-  width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
-  border: 1px solid transparent; opacity: 0;
-  transition: opacity var(--dur-soft) var(--ease-soft), border-color var(--dur-soft) var(--ease-soft); }
-#presence-dot::after { content: ''; position: absolute; top: 50%; left: 50%;
-  width: 3px; height: 3px; margin: -1.5px 0 0 -1.5px; border-radius: 50%;
-  background: var(--accent); box-shadow: 0 0 5px rgba(200,230,76,.7);
-  animation: electron-orbit 3.6s linear infinite; opacity: 0;
-  transition: opacity var(--dur-soft) var(--ease-soft);
-}
-@keyframes electron-orbit {
-  from { transform: rotate(0deg) translateX(9px) rotate(0deg); }
-  to   { transform: rotate(360deg) translateX(9px) rotate(-360deg); }
-}
-@media (prefers-reduced-motion: reduce) {
-  #presence-dot::after, #notice-badge.visible::after { animation: none; opacity: .6; }
-}
-#presence-dot.listening::before, #presence-dot.thinking::before,
-#presence-dot.speaking::before, #presence-dot.error::before { opacity: .5; }
-#presence-dot.listening::after, #presence-dot.thinking::after,
-#presence-dot.speaking::after, #presence-dot.error::after { opacity: 1; }
-#presence-dot.listening { background: var(--accent); box-shadow: 0 0 8px rgba(200,230,76,.55); }
-#presence-dot.listening::before { border-color: rgba(200,230,76,.55); }
-#presence-dot.thinking  { background: #a98ef0; box-shadow: 0 0 8px rgba(169,142,240,.55); }
-#presence-dot.thinking::before { border-color: rgba(169,142,240,.55); }
-#presence-dot.speaking  { background: #b7a6ec; box-shadow: 0 0 8px rgba(183,166,236,.45); }
-#presence-dot.speaking::before { border-color: rgba(183,166,236,.45); }
-#presence-dot.error     { background: var(--danger); box-shadow: 0 0 8px rgba(230,86,76,.55); }
-#presence-dot.error::before { border-color: rgba(230,86,76,.55); }
-#presence-remark { font-family: var(--font-mono); font-size: 10px; letter-spacing: .12em;
-  color: var(--text-dim); opacity: .85; transition: opacity var(--dur-soft) var(--ease-soft); }
-
-#tab-divider { background: var(--line-dim); margin: 12px 0 0; }
-
-/* pane transitions: soft fade + drift, then a gentle stagger on the contents */
-.ptab-content { padding-top: 12px; }
-.ptab-content.active { animation: paneIn var(--dur-panel) var(--ease-soft) both; }
-@keyframes paneIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-.ptab-content.active > * { animation: itemIn var(--dur-item) var(--ease-soft) both; }
-.ptab-content.active > *:nth-child(1) { animation-delay: .03s; }
-.ptab-content.active > *:nth-child(2) { animation-delay: .07s; }
-.ptab-content.active > *:nth-child(3) { animation-delay: .11s; }
-.ptab-content.active > *:nth-child(4) { animation-delay: .15s; }
-.ptab-content.active > *:nth-child(5) { animation-delay: .19s; }
-.ptab-content.active > *:nth-child(6) { animation-delay: .23s; }
-.ptab-content.active > *:nth-child(n+7) { animation-delay: .26s; }
-@keyframes itemIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-@keyframes driftIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) {
-  .ptab-content.active, .ptab-content.active > * { animation: none; }
-  .notice-entry, .cal-event, .task-row, .app-row, .chat-bubble, .tool-line { animation: none !important; }
-}
-
-/* search fields → rounded glass input */
-#side-panel .search-bar { border-radius: var(--radius-md);
-  background: rgba(10,10,16,.55); border: 1px solid var(--glass-border);
-  transition: border-color var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft); }
-#side-panel .search-bar:focus-within { border-color: var(--core); box-shadow: 0 0 0 3px rgba(106,79,200,.14); }
-#side-panel .search-bar input { color: var(--text); font-family: var(--font-mono); font-size: 12px; }
-#side-panel .search-bar input::placeholder { color: var(--text-faint); }
-#side-panel .search-bar-btn { border-left: 1px solid var(--glass-border); color: var(--text-dim);
-  font-family: var(--font-mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase;
-  transition: color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft); }
-#side-panel .search-bar-btn:hover { color: #b9a5f5; background: rgba(106,79,200,.14); }
-
-/* pills → rounded glass buttons, lift on hover */
-#side-panel .pill-btn { border-radius: 999px;
-  background: rgba(14,14,22,.55); border: 1px solid var(--glass-border); color: var(--text-dim);
-  font-family: var(--font-mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase;
-  transition: color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft),
-    border-color var(--dur-soft) var(--ease-soft), transform var(--dur-soft) var(--ease-soft); }
-#side-panel .pill-btn:hover { border-color: var(--core); color: #b9a5f5;
-  background: rgba(106,79,200,.16); box-shadow: 0 0 16px rgba(106,79,200,.18); transform: translateY(-1px); }
-#side-panel .pill-btn:active { transform: none; background: rgba(106,79,200,.24); }
-
-/* panel rows + section labels → mono instrument labels, steel rules */
-#side-panel .panel-row { border-bottom: 1px solid var(--line-dim); }
-#side-panel .panel-row-label,
-#side-panel .settings-field-label { color: var(--text-dim); font-family: var(--font-mono);
-  letter-spacing: .16em; font-weight: 500; }
-#side-panel .panel-output, #side-panel .panel-output { color: var(--text); }
-
-/* notices (overlay only — the feed rail keeps its own styling) */
-#ptab-notices .notice-entry { border-radius: var(--radius-sm); background: rgba(255,255,255,.03);
-  border-left: 2px solid var(--line); color: var(--text-dim);
-  transition: border-color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft); }
-#ptab-notices .notice-entry.unread { border-left-color: var(--core); color: var(--text); }
-#ptab-notices .notice-entry.urgent { border-left-color: var(--danger); }
-#ptab-notices .notice-time { color: var(--text-dim); font-size: var(--fs-2xs); }
-
-/* calendar events */
-#side-panel .cal-event { border-radius: var(--radius-sm); background: rgba(255,255,255,.03);
-  border-left: 2px solid var(--core);
-}
-#side-panel .cal-event-time { color: var(--text-dim); }
-#side-panel .cal-event-title { color: var(--text); }
-
-/* task rows */
-#side-panel .task-row { border-radius: var(--radius-sm); border-bottom: 1px solid var(--line-dim);
-  transition: background var(--dur-soft) var(--ease-soft); }
-#side-panel .task-row:hover:not(.done) { background: rgba(106,79,200,.12); }
-#side-panel .task-check { border-color: var(--line); transition: border-color var(--dur-soft) var(--ease-soft), color var(--dur-soft) var(--ease-soft); }
-#side-panel .task-row.done .task-check { border-color: var(--accent); color: var(--accent); }
-#side-panel .task-name { color: var(--text); }
-#side-panel .task-row.done .task-name { color: var(--accent); }
-
-/* jobs table — cells inherit, so set readable colors here */
-#jobs-table { color: var(--text); }
-#jobs-table th { color: var(--text-dim); font-family: var(--font-mono);
-  font-size: var(--fs-2xs); letter-spacing: var(--track-label); text-transform: uppercase; font-weight: 500; }
-#jobs-table a { color: var(--text); }
-#jobs-table a:hover { color: var(--accent); }
-
-/* heartbeat table — same inherit issue as jobs table above */
-#hb-table { color: var(--text); }
-#hb-table th { color: var(--text-dim); font-family: var(--font-mono);
-  font-size: var(--fs-2xs); letter-spacing: var(--track-label); text-transform: uppercase; font-weight: 500; }
-
-/* settings fields */
-#side-panel .settings-input, #side-panel .settings-select { border-radius: var(--radius-sm);
-  background: rgba(10,10,16,.55); border: 1px solid var(--glass-border); color: var(--text);
-  font-family: var(--font-mono); font-size: 12px;
-  transition: border-color var(--dur-soft) var(--ease-soft), box-shadow var(--dur-soft) var(--ease-soft); }
-#side-panel .settings-input:focus, #side-panel .settings-select:focus { border-color: var(--core); box-shadow: 0 0 0 3px rgba(106,79,200,.14); }
-#side-panel .settings-save-hint { color: var(--text-dim); transition: color var(--dur-soft) var(--ease-soft); }
-#side-panel .settings-save-hint.saved { color: var(--accent); }
-
-/* apps rows */
-#side-panel .app-row { border-radius: var(--radius-sm); background: rgba(255,255,255,.03); border: 1px solid var(--glass-border);
-  transition: border-color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft); }
-#side-panel .app-row-name { color: var(--text); }
-#side-panel .app-alias-input { border-radius: var(--radius-sm); background: rgba(10,10,16,.6);
-  border: 1px solid var(--glass-border); color: var(--text); font-family: var(--font-mono); }
-
-/* chat bubbles */
-#side-panel .chat-bubble { border-radius: var(--radius-md); animation: driftIn var(--dur-item) var(--ease-soft) both; }
-#side-panel .chat-bubble.user { background: rgba(106,79,200,.18); color: #c4b4ff; border: 1px solid rgba(106,79,200,.28); }
-#side-panel .chat-bubble.assistant { background: rgba(255,255,255,.03); color: var(--text); border: 1px solid var(--line-dim); }
-#side-panel .bubble-time { color: var(--text-dim); }
-
-/* empty + error copy in Vesper's voice — one styled line, never raw JSON */
-#side-panel .pane-empty, #side-panel .chat-empty, #side-panel .notices-empty {
-  font-family: var(--font-mono); font-size: 11px; letter-spacing: .05em; line-height: 1.7;
-  color: var(--text-dim); text-align: center; margin-top: 30px; text-transform: none; }
-#side-panel .pane-empty.err { color: var(--danger); }
-#side-panel .pane-err-detail { display: block; margin-top: 7px; font-size: var(--fs-2xs);
-  letter-spacing: 0; color: var(--text-dim); word-break: break-word; }
-
-/* ═══ Mode-reactive chrome: the orb cross-fades between four colors
-   (silver default / yellow-green listening / red thinking / purple speaking,
-   see MODE_COLORS in the script below) and everything here reads off the
-   same --mode-r/g/b vars
-   every frame, so the whole HUD shifts with her instead of staying a fixed
-   neutral shell around a colored ball. ═══ */
-#left-rail, #side-panel, #confirm-card {
-  border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.42) !important;
-  box-shadow: 0 12px 40px rgba(0,0,0,.28), 0 0 34px rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.18);
-}
-#panel-edge { border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.45) !important; }
-#panel-edge:hover {
-  color: rgb(var(--mode-r), var(--mode-g), var(--mode-b)) !important;
-  background: rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.16) !important;
-  border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.7) !important;
-}
-.hud-cb { border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), 0.4) !important; }
-#rail-state.thinking, #rail-state.speaking { color: rgb(var(--mode-r), var(--mode-g), var(--mode-b)) !important; }
-#presence-dot.thinking, #presence-dot.speaking {
-  background: rgb(var(--mode-r), var(--mode-g), var(--mode-b)) !important;
-  box-shadow: 0 0 8px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .55) !important;
-}
-.pill-btn:hover, #send-btn:hover, #side-panel .pill-btn:hover, #side-panel .search-bar-btn:hover {
-  border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), .6) !important;
-  color: rgb(var(--mode-r), var(--mode-g), var(--mode-b)) !important;
-  background: rgba(var(--mode-r), var(--mode-g), var(--mode-b), .14) !important;
-  box-shadow: 0 0 12px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .2);
-}
-
-/* ═══ Sidebar workspace: the modules overlay grows into a real screen —
-   grouped vertical nav on the left, one roomy pane on the right. All IDs
-   and handlers are unchanged; this layer only re-places and re-sizes. ═══ */
-#side-panel { width: min(1100px, 94vw); height: min(86vh, 820px);
-  display: grid; grid-template-columns: 192px minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(0, 1fr); }
-#panel-header { grid-column: 1 / 3; grid-row: 1; align-items: center;
-  padding: 14px 14px 12px 20px; }
-#tab-divider { grid-column: 1 / 3; grid-row: 2; margin: 0; }
-#panel-presence { padding: 0; }
-#tab-rail { grid-column: 1; grid-row: 3;
-  display: flex; flex-direction: column; align-items: stretch; gap: 2px; flex: none;
-  padding: 14px 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #2a2d36 transparent;
-  background: rgba(10,10,16,.35); border: none; border-right: 1px solid var(--line-dim);
-  border-radius: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
-.tab-group { font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: var(--track-label);
-  text-transform: uppercase; color: var(--text-faint); padding: 14px 10px 5px; }
-#tab-rail .tab-group:first-child { padding-top: 2px; }
-.ptab { flex: none; text-align: left; padding: 8px 10px; font-size: 10px; }
-.ptab-content { grid-column: 2; grid-row: 3; padding: 18px 26px 24px; }
-
-/* ═══ Readability pass: the HUD micro-type stays outside; inside the modules
-   screen, text is for reading — larger sizes, calmer tracking, and each
-   logical block bounded in its own card so panes read in sections. ═══ */
-#side-panel { width: min(1280px, calc(100vw - 200px)); height: min(920px, calc(100vh - 140px));
-  grid-template-columns: 210px minmax(0, 1fr); }
-.ptab { font-size: var(--fs-xs); padding: 9px 12px; letter-spacing: var(--track-label); }
-.tab-group { font-size: var(--fs-2xs); }
-#presence-remark { font-size: var(--fs-xs); }
-.ptab-content { padding: 22px 30px 28px; gap: 14px; }
-
-/* body copy, snapped onto the governed type scale (Task 1) */
-#side-panel .panel-output, #side-panel .panel-output { font-size: var(--fs-base); line-height: 1.8; }
-#side-panel .chat-bubble { font-size: var(--fs-base); line-height: 1.65; padding: 11px 15px; }
-#side-panel .bubble-time { font-size: var(--fs-2xs); }
-#side-panel .task-name { font-size: var(--fs-base); }
-#side-panel .cal-event { font-size: var(--fs-sm); padding: 12px 14px; }
-#side-panel .cal-event-time { font-size: var(--fs-2xs); }
-#side-panel .app-row-name { font-size: var(--fs-sm); }
-#ptab-notices .notice-entry { font-size: var(--fs-sm); line-height: 1.6; }
-#side-panel .settings-input, #side-panel .settings-select,
-#side-panel .search-bar input { font-size: var(--fs-base); }
-#side-panel .settings-save-hint { font-size: var(--fs-2xs); height: 16px; }
-#side-panel .search-bar-btn, #side-panel .pill-btn { font-size: var(--fs-xs); }
-#side-panel .chat-empty, #side-panel .notices-empty, #side-panel .pane-empty { font-size: var(--fs-sm); }
-
-/* section headers: readable size + accent tick so the eye can anchor */
-#side-panel .panel-row-label {
-  font-size: var(--fs-xs); letter-spacing: var(--track-label);
-  border-left: 2px solid var(--core); padding-left: 8px; }
-#side-panel .settings-field-label { font-size: var(--fs-xs); letter-spacing: var(--track-label); }
-
-/* section cards: bounded blocks instead of one undivided surface */
-#side-panel .panel-row {
-  background: rgba(255,255,255,.025); border: 1px solid var(--line-dim);
-  border-radius: var(--radius-md); padding: var(--gap-loose); }
-#side-panel .panel-row:last-child { padding-bottom: var(--gap-loose); }
-
-/* ── Module card: the Config accordion's shell (.acc-section), generalized so
-   every pane groups its blocks the same way — titled head with an accent
-   tick, optional action pills on the right, padded body. ── */
-/* flex: none matters — the pane is a flex column, and a shrinkable card would
-   squash instead of letting the pane scroll, clipping its own content */
-#side-panel .mod-card {
-  display: flex; flex-direction: column; flex: none; min-height: 0;
-  border-radius: var(--radius-md); border: 1px solid var(--glass-border);
-  background: rgba(255,255,255,.02); overflow: hidden;
-  transition: border-color var(--dur-soft) var(--ease-soft),
-    background var(--dur-soft) var(--ease-soft);
-}
-#side-panel .mod-card:hover { border-color: rgba(106,79,200,.32); }
-#side-panel .mod-card-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 13px 16px; border-bottom: 1px solid var(--line-dim);
-  background: rgba(255,255,255,.02);
-}
-#side-panel .mod-card-actions {
-  display: flex; align-items: center; gap: 8px; flex: none;
-}
-/* small right-aligned readouts in a head — plain text, no accent tick */
-#side-panel .mod-card-note {
-  font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: .08em;
-  color: var(--text-dim); border: none; padding: 0; text-transform: none;
-}
-#side-panel .mod-card-body { padding: var(--gap-base); min-height: 0; }
-/* a card marked .grow fills the pane and hands scrolling to its inner list, so
-   scroll-to-bottom logic still targets the element it always did */
-#side-panel .mod-card.grow { flex: 1; }
-#side-panel .mod-card.grow > .mod-card-body {
-  display: flex; flex-direction: column; overflow: hidden; }
-#side-panel .mod-card.grow > .mod-card-body > * { flex: 1; min-height: 0; overflow-y: auto; }
-/* cards sitting side by side */
-#side-panel .mod-row { display: flex; flex: none; gap: 14px; min-height: 0; }
-#side-panel .mod-row > .mod-card { flex: 1; min-width: 0; }
-
-/* empty/error states inside a card body sit near the top — the card's own
-   border already frames them, so the standalone 30px offset is too much */
-#side-panel .mod-card-body .notices-empty,
-#side-panel .mod-card-body .chat-empty,
-#side-panel .mod-card-body .pane-empty { margin-top: 4px; }
-
-/* Config's accordion heads take the same anchor tick, so all panes match */
-#side-panel .acc-name { border-left: 2px solid var(--core); padding-left: 8px; }
-
-/* single-column fallback: nav becomes a horizontal scroll rail on top.
-   Must stay LAST — the workspace/readability #side-panel rules above share
-   its specificity, so source order is what lets this win on small screens. */
-@media (max-width: 900px) {
-  #side-panel { grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto auto minmax(0, 1fr); }
-  #panel-header, #tab-divider { grid-column: 1; }
-  #tab-rail { grid-column: 1; grid-row: 3; flex-direction: row; overflow-x: auto; overflow-y: hidden;
-    padding: 8px 10px; border-right: none; border-bottom: 1px solid var(--line-dim); }
-  .tab-group { display: none; }
-  .ptab { white-space: nowrap; }
-  .ptab-content { grid-column: 1; grid-row: 4; padding: 16px 16px 20px; }
-}
-
-/* ═══ Signal Capsule — HUD visual redesign ═══
-   Every HUD chrome element becomes a soft glowing stadium/pill instead of
-   a flat bordered rectangle, echoing the vertical voice-waveform capsule
-   (mini popup, see body.mini rules below) so the whole chrome reads as one
-   family. Orb rendering, base palette tokens, and font stack are untouched;
-   this block only restyles what's already in the DOM. ═══ */
-
-/* wordmark: pill outline + a small pulsing state-tinted dot */
-#name {
-  display: flex; align-items: center; gap: 8px;
-  padding: 6px 16px 6px 12px; border-radius: 20px;
-  border: 1px solid rgba(255,255,255,.25);
-  background: rgba(255,255,255,.03);
-}
-.wm-dot {
-  width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
-  background: rgb(var(--mode-r), var(--mode-g), var(--mode-b));
-  box-shadow: 0 0 6px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .8);
-  animation: wmPulse 2s ease-in-out infinite;
-}
-@keyframes wmPulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .wm-dot { animation: none; opacity: .85; } }
-
-/* clock: tiny state-tinted waveform strip beneath the numerals */
-.clock-wave { display: flex; align-items: flex-end; justify-content: flex-end;
-  gap: 3px; height: 12px; margin: 4px 2px 2px; }
-.clock-wave span {
-  width: 3px; height: 100%; border-radius: 2px; transform-origin: bottom;
-  background: rgb(var(--mode-r), var(--mode-g), var(--mode-b)); opacity: .75;
-  animation: clockPulse 1.1s ease-in-out infinite;
-}
-.clock-wave span:nth-child(1) { animation-delay: 0s; }
-.clock-wave span:nth-child(2) { animation-delay: .2s; }
-.clock-wave span:nth-child(3) { animation-delay: .4s; }
-.clock-wave span:nth-child(4) { animation-delay: .6s; }
-.clock-wave span:nth-child(5) { animation-delay: .8s; }
-@keyframes clockPulse { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
-@media (prefers-reduced-motion: reduce) { .clock-wave span { animation: none; transform: scaleY(.6); } }
-
-/* status rail: rounded-pill rows instead of a plain hairline-divided list */
-.rail-hair { display: none; }
-.rail-sec {
-  padding: 14px 18px; border-radius: 16px;
-  border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.02);
-  transition: border-color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft),
-    box-shadow var(--dur-soft) var(--ease-soft);
-}
-/* the state row is always the "current state" readout, so it always wears
-   the live mode glow instead of a bare text-color highlight */
-.rail-sec:has(#rail-state) {
-  border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), .5);
-  background: rgba(var(--mode-r), var(--mode-g), var(--mode-b), .08);
-  box-shadow: 0 0 18px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .14);
-}
-.rail-sec:has(#hb-readout) { border-color: rgba(47,216,196,.4); background: rgba(47,216,196,.06); }
-
-/* busy/focus row: animated bar-equalizer instead of a static readout */
-.rail-eq { display: flex; align-items: flex-end; gap: 3px; height: 14px; margin: 5px 0 2px; }
-.rail-eq span { width: 3px; height: 100%; border-radius: 2px; background: var(--accent); opacity: .85;
-  animation: railEq .9s ease-in-out infinite; }
-.rail-eq span:nth-child(1) { animation-delay: 0s; }
-.rail-eq span:nth-child(2) { animation-delay: .15s; }
-.rail-eq span:nth-child(3) { animation-delay: .3s; }
-.rail-eq span:nth-child(4) { animation-delay: .45s; }
-.rail-eq span:nth-child(5) { animation-delay: .6s; }
-@keyframes railEq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
-#busy-readout { font-size: var(--fs-2xs); opacity: .7; margin-top: 2px; }
-@media (prefers-reduced-motion: reduce) { .rail-eq span { animation: none; transform: scaleY(.6); } }
-
-/* killswitch: pill-shaped switch with a sliding circular knob */
-#pause-toggle {
-  position: relative; top: 0; left: 0; width: 46px; height: 24px; padding: 0; margin: 0;
-  border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.03);
-  font-size: 0; /* hides the emoji+text label -- the switch communicates state visually */
-  -webkit-appearance: none; appearance: none; outline: none; box-shadow: none;
-  vertical-align: middle;
-}
-#pause-toggle::after {
-  content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
-  border-radius: 50%; background: var(--text-dim);
-  transition: transform var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft);
-}
-#pause-toggle.active { border-color: var(--danger); background: rgba(230,86,76,.12); }
-#pause-toggle.active::after { transform: translateX(22px); background: var(--danger);
-  box-shadow: 0 0 8px rgba(230,86,76,.6); }
-
-/* corner marks: soft glowing quarter-circle arcs instead of hard right angles */
-.hud-cb {
-  width: 34px; height: 34px; border-width: 2px; opacity: .85;
-  box-shadow: 0 0 10px rgba(106,79,200,.4);
-  animation: cbPulse 3s ease-in-out infinite;
-}
-.hud-cb.tl { border-top-left-radius: 34px; }
-.hud-cb.tr { border-top-right-radius: 34px; }
-.hud-cb.bl { border-bottom-left-radius: 34px; }
-.hud-cb.br { border-bottom-right-radius: 34px; }
-@keyframes cbPulse {
-  0%, 100% { opacity: .5; box-shadow: 0 0 8px rgba(106,79,200,.3); }
-  50% { opacity: .95; box-shadow: 0 0 16px rgba(106,79,200,.5); }
-}
-@media (prefers-reduced-motion: reduce) { .hud-cb { animation: none; opacity: .75; } }
-
-/* bottom input: full stadium capsule with ambient glow; circular filled send button */
-#input-text {
-  border-radius: 26px; background: rgba(8,8,14,.88); border: 1px solid rgba(255,255,255,.16);
-  box-shadow: 0 0 22px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .10);
-}
-#input-text:focus {
-  border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), .6);
-  box-shadow: 0 0 26px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .22);
-}
-#send-btn {
-  border-radius: 50%; border: 1px solid rgba(255,255,255,.2);
-  background: linear-gradient(145deg, var(--core), #4a3590); color: #f2eeff;
-  box-shadow: 0 0 18px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .35), 0 4px 14px rgba(0,0,0,.35);
-}
-#send-btn:hover {
-  box-shadow: 0 0 26px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .55), 0 4px 14px rgba(0,0,0,.4);
-  transform: translateY(-1px);
-}
-
-/* tab trigger: small rounded nub; tab labels: pill chips; dividers: gradient hairlines */
-#panel-edge { border-radius: 999px; }
-.ptab { border-radius: 999px; }
-#tab-divider { height: 1px; background: linear-gradient(90deg, rgba(255,255,255,.2), transparent); }
-
-/* tool-confirmation: rounded capsule card, radial-ring countdown, pill actions */
-#confirm-card { border-radius: 28px; }
-#confirm-countdown {
-  --pct: 360deg;
-  position: relative; width: 30px; height: 30px; margin: 0 auto 12px;
-  border-radius: 50%; background: conic-gradient(var(--accent) var(--pct), var(--line-dim) 0);
-  transition: background .1s linear;
-}
-#confirm-countdown-fill {
-  position: absolute; top: 5px; left: 5px; right: 5px; bottom: 5px; width: auto; height: auto;
-  border-radius: 50%; background: var(--glass-bg-raise);
-}
-#confirm-actions button:hover {
-  border-color: rgba(var(--mode-r), var(--mode-g), var(--mode-b), .6) !important;
-  box-shadow: 0 0 12px rgba(var(--mode-r), var(--mode-g), var(--mode-b), .2);
-}
-
-/* modules page consistency pass: filter/search fields + table rows pick up
-   the same pill language as the rest of the chrome */
-#side-panel .settings-input, #side-panel .settings-select {
-  border-radius: 999px; padding: 7px 16px;
-}
-#jobs-status-filter, #jobs-text-filter, #jobs-refresh-btn { height: 32px; }
-#jobs-refresh-btn { padding: 0 16px; }
-#jobs-table tbody tr, #hb-table tbody tr {
-  transition: background var(--dur-soft) var(--ease-soft);
-}
-#jobs-table tbody tr:hover, #hb-table tbody tr:hover { background: rgba(255,255,255,.025); }
-#side-panel .pill-btn {
-  box-shadow: 0 0 0 rgba(0,0,0,0);
-  transition: color var(--dur-soft) var(--ease-soft), background var(--dur-soft) var(--ease-soft),
-    border-color var(--dur-soft) var(--ease-soft), transform var(--dur-soft) var(--ease-soft),
-    box-shadow var(--dur-soft) var(--ease-soft);
-}
-
-/* ── Mini mode (conversation-presence capsule) ────────────────
-   Reuses the same page + WS connection as the main window, but shows a
-   lightweight CSS capsule instead of the Three.js orb -- hides every other
-   direct child of <body> including the orb/starfield canvases. Driven by
-   body[data-state] (set synchronously by setState(), independent of the
-   render loop) so it paints correctly the instant the window becomes
-   visible -- a hidden WebView2 window throttles requestAnimationFrame,
-   which is why the old shrunk-orb popup could surface stuck on a stale
-   frame. See voice/ui_window.py::set_conversation_state. */
-body.mini > *:not(#mini-capsule) { display: none !important; }
-body:not(.mini) #mini-capsule { display: none !important; }
-
-/* The native window is sized to exactly the pill, so the pill fills the
-   viewport edge to edge -- any margin here would expose bare window
-   background, which is what used to read as a black box around the pill.
-   border-radius below matches DWM's window corner rounding (see
-   voice/ui_window.py::_round_mini_window); a larger radius would leave dark
-   wedges in the corners, since WebView2 paints through DirectComposition
-   and can't be clipped to an arbitrary shape. */
-body.mini { background: #100e16; }
-#mini-capsule { position: fixed; inset: 0; background: transparent; }
-.mc-pill {
-  box-sizing: border-box;
-  display: flex; align-items: center; gap: 10px;
-  width: 100%; height: 100%; padding: 0 16px; border-radius: 8px;
-  background: linear-gradient(135deg, #1c1826, #100e16);
-  border: 1px solid rgba(160,130,230,0.35);
-}
-/* the pill can't slide in -- it *is* the window now -- so its contents are
-   what animates on reveal */
-.mc-pill > * {
-  opacity: 0; transform: translateX(10px);
-  transition: opacity 0.26s ease, transform 0.38s cubic-bezier(.22,.9,.32,1);
-}
-body.mini-show .mc-pill > * { opacity: 1; transform: none; }
-.mc-orb {
-  width: 28px; height: 28px; border-radius: 50%; flex: none;
-  background: radial-gradient(circle at 35% 30%, #b9a6ff, #6f55c9 55%, #3a2d6b 100%);
-  box-shadow: 0 0 14px 2px rgba(140,110,230,0.55);
-}
-.mc-bars { display: flex; align-items: center; gap: 3px; height: 20px; flex: none; }
-.mc-bars span { width: 3px; border-radius: 2px; background: #c9b8ff; opacity: .85; height: 4px; }
-.mc-dot {
-  width: 7px; height: 7px; border-radius: 50%; flex: none; margin-left: auto;
-  background: #8f6fe0; box-shadow: 0 0 6px 2px rgba(143,111,224,.7);
-}
-
-/* listening: slow breathing bars, silver-teal accent */
-body[data-state="listening"] .mc-bars span { animation: mcBreathe 1.8s ease-in-out infinite; background: #9fb3ad; }
-body[data-state="listening"] .mc-bars span:nth-child(2) { animation-delay: .3s; }
-body[data-state="listening"] .mc-bars span:nth-child(3) { animation-delay: .6s; }
-body[data-state="listening"] .mc-dot { background: #9fb3ad; box-shadow: 0 0 6px 2px rgba(159,179,173,.6); }
-@keyframes mcBreathe { 0%,100% { height: 5px; opacity: .5; } 50% { height: 11px; opacity: 1; } }
-
-/* thinking: soft orb pulse, muted bronze accent -- bars stay low/still */
-body[data-state="thinking"] .mc-orb { animation: mcOrbPulse 1.6s ease-in-out infinite; }
-body[data-state="thinking"] .mc-bars span { background: #c2a878; opacity: .4; }
-body[data-state="thinking"] .mc-dot { background: #c2a878; box-shadow: 0 0 6px 2px rgba(194,168,120,.6); }
-@keyframes mcOrbPulse {
-  0%,100% { transform: scale(1); box-shadow: 0 0 12px 2px rgba(140,110,230,0.5); }
-  50% { transform: scale(1.12); box-shadow: 0 0 18px 5px rgba(140,110,230,0.75); }
-}
-
-/* speaking: jumpy waveform, muted violet accent (the default colors above) */
-body[data-state="speaking"] .mc-bars span { animation: mcJump 0.85s ease-in-out infinite; }
-body[data-state="speaking"] .mc-bars span:nth-child(2) { animation-delay: .15s; }
-body[data-state="speaking"] .mc-bars span:nth-child(3) { animation-delay: .3s; }
-body[data-state="speaking"] .mc-bars span:nth-child(4) { animation-delay: .45s; }
-@keyframes mcJump { 0%,100% { height: 4px; } 50% { height: 19px; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
@@ -1260,117 +374,93 @@ body[data-state="speaking"] .mc-bars span:nth-child(4) { animation-delay: .45s; 
   </div>
 </div>
 
-<canvas id="starfield"></canvas>
-<div id="mode-wash"></div>
-
-<div id="name"><span class="wm-dot"></span>V E S P E R</div>
-
-<!-- HUD clock -->
-<div id="hud-clock">
-  <div id="clock-time">--:--</div>
-  <div class="clock-wave"><span></span><span></span><span></span><span></span><span></span></div>
-  <div id="clock-date">---</div>
-</div>
-
-<!-- Chat strip (recent exchange; hover to expand full history) -->
-<div id="chat-strip"></div>
-
-<!-- Text input bar -->
-<div id="input-bar">
-  <input id="input-text" type="text" placeholder="say something…" autocomplete="off" spellcheck="false" />
-  <button id="send-btn">&#10148;</button>
-</div>
-
-<!-- Confirmation card (approve/deny for gated tools) -->
-<div id="confirm-card" hidden>
-  <div id="confirm-title">CONFIRM ACTION</div>
-  <div id="confirm-tool"></div>
-  <div id="confirm-args"></div>
-  <div id="confirm-countdown"><div id="confirm-countdown-fill"></div></div>
-  <div id="confirm-actions">
-    <button id="confirm-approve">APPROVE (Y)</button>
-    <button id="confirm-deny">DENY (N)</button>
+<nav id="nav" aria-label="Vesper sections">
+  <div class="nav-presence">
+    <canvas id="orb-mini" width="88" height="88" aria-hidden="true"></canvas>
+    <div><div class="np-name">Vesper</div><div id="nav-state">Standing by</div></div>
   </div>
-</div>
-
-<!-- Corner brackets -->
-<span class="hud-cb tl"></span><span class="hud-cb tr"></span>
-<span class="hud-cb bl"></span><span class="hud-cb br"></span>
-
-<!-- Connection indicator + backend (top-left) -->
-<div id="conn-status">○ OFFLINE</div>
-<div id="boot-checklist" hidden></div>
-<div id="backend-readout"></div>
-
-<!-- Left rail : systems -->
-<div id="left-rail">
-  <div class="rail-sec">
-    <div class="rail-lbl">state</div>
-    <div id="rail-state" class="rail-val">IDLE</div>
-    <div class="rail-sub" id="rail-state-sub">push-to-talk</div>
-  </div>
-  <div class="rail-hair"></div>
-  <div class="rail-sec" id="busy-sec" hidden>
-    <div class="rail-lbl">focus</div>
-    <div class="rail-eq"><span></span><span></span><span></span><span></span><span></span></div>
-    <div id="busy-readout" class="rail-val" style="color: var(--accent);">SILENCED</div>
-    <div class="rail-sub" id="busy-sub">—</div>
-  </div>
-  <div class="rail-hair" id="busy-hair" hidden></div>
-  <div class="rail-sec">
-    <div class="rail-lbl">usage · today</div>
-    <div id="usage-readout" class="rail-val">—</div>
-    <div class="rail-sub" id="usage-week"></div>
-  </div>
-  <div class="rail-hair"></div>
-  <div class="rail-sec">
-    <div class="rail-lbl">heartbeat</div>
-    <div id="hb-readout" class="rail-sub">—</div>
-  </div>
-  <div class="rail-hair"></div>
-  <div class="rail-sec">
-    <div id="killswitch-row">
-      <span class="rail-lbl">killswitch</span>
-      <button id="pause-toggle" title="Pause proactive systems">&#9208; PAUSE</button>
-    </div>
-    <div id="paused-chip" hidden>SUSPENDED</div>
-  </div>
-  <div class="rail-hair"></div>
-  <div class="rail-sec">
-    <div class="rail-lbl">tools</div>
-    <div id="tool-ticker"></div>
-  </div>
-</div>
-
-<!-- Modules launcher (fallback controls when voice is down) -->
-<button id="panel-edge" title="Modules — manual controls (Esc closes)">&#9881; MODULES<span id="notice-badge"></span></button>
-
-<!-- Side panel -->
-<div id="side-panel">
-  <div id="panel-header">
-    <div id="panel-presence">
-      <span id="presence-dot" class="idle"></span>
-      <span id="presence-remark">Modules. Since you insist.</span>
-    </div>
-    <button id="panel-close" title="Close panel">&#215;</button>
-  </div>
-  <div id="tab-divider"></div>
   <div id="tab-rail">
     <span class="tab-group">Converse</span>
-    <button class="ptab active" data-tab="chat">Chat</button>
-    <button class="ptab" data-tab="notices">Notices</button>
+    <button class="ptab active" data-tab="home"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg><span>Home</span></button>
+    <button class="ptab" data-tab="chat"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg><span>Conversation</span></button>
+    <button class="ptab" data-tab="notices"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span>Notices</span><span id="notice-badge"></span></button>
     <span class="tab-group">Life</span>
-    <button class="ptab" data-tab="finance" data-requires="scripts">Finance</button>
-    <button class="ptab" data-tab="calendar">Calendar</button>
-    <button class="ptab" data-tab="jobs">Jobs</button>
+    <button class="ptab" data-tab="finance" data-requires="scripts"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 7 13.5 15.5 8.5 10.5 2 17"/><path d="M16 7h6v6"/></svg><span>Finance</span></button>
+    <button class="ptab" data-tab="calendar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>Calendar</span></button>
+    <button class="ptab" data-tab="jobs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg><span>Jobs</span></button>
     <span class="tab-group">Work</span>
-    <button class="ptab" data-tab="workspace" data-requires="vault">Workspace</button>
+    <button class="ptab" data-tab="workspace" data-requires="vault"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg><span>Workspace</span></button>
     <span class="tab-group">System</span>
-    <button class="ptab" data-tab="heartbeat">Heartbeat</button>
-    <button class="ptab" data-tab="settings">Config</button>
+    <button class="ptab" data-tab="heartbeat"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg><span>Heartbeat</span></button>
+    <button class="ptab" data-tab="settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></svg><span>Config</span></button>
+  </div>
+  <div class="nav-foot">
+    <div id="killswitch-row">
+      <div><b>Proactive mode</b><small id="pro-sub">On. Pause any time.</small></div>
+      <button id="pause-toggle" role="switch" aria-checked="true" aria-label="Proactive mode" title="Pause proactive systems"></button>
+    </div>
+  </div>
+</nav>
+
+<section id="view">
+  <header id="pg-head"><h2 id="pg-title"></h2><p id="presence-remark"></p></header>
+
+  <div id="ptab-home" class="ptab-content active">
+    <div class="home-main">
+      <div class="hm-head">
+        <div>
+          <h1 id="greet">Good evening.</h1>
+          <p id="greet-sub">Nothing on fire. I checked twice.</p>
+        </div>
+        <div class="hm-meta">
+          <span class="chip"><span id="conn-status" class="offline">Offline</span><span id="backend-readout"></span></span>
+          <div id="hud-clock"><span id="clock-time">--:--</span><span id="clock-date">---</span></div>
+        </div>
+      </div>
+      <div id="paused-chip" hidden>Proactive systems are paused. I will only speak when spoken to.</div>
+      <div id="boot-checklist" hidden></div>
+
+      <div class="stage">
+        <div class="sky" id="sky" aria-hidden="true"><canvas id="orb-gl" width="900" height="900"></canvas></div>
+        <div id="rail-state" aria-live="polite">Standing by</div>
+        <div id="rail-state-sub">Hold to talk, or type below.</div>
+        <div id="chat-strip"></div>
+      </div>
+
+      <div class="composer-wrap">
+        <div id="confirm-card" role="alertdialog" aria-labelledby="confirm-title" hidden>
+          <div id="confirm-title">Needs your OK</div>
+          <div id="confirm-tool"></div>
+          <div id="confirm-args"></div>
+          <div id="confirm-countdown"><span id="confirm-countdown-fill"></span></div>
+          <div id="confirm-actions">
+            <button id="confirm-deny">Deny</button>
+            <button id="confirm-approve">Approve</button>
+          </div>
+        </div>
+        <div id="input-bar">
+          <input id="input-text" type="text" placeholder="Ask Vesper, or log a spend like “50 food lunch”" aria-label="Message Vesper" autocomplete="off" spellcheck="false" />
+          <button id="send-btn" aria-label="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+        </div>
+      </div>
+    </div>
+
+    <aside id="left-rail" aria-label="Right now">
+      <div class="rail-sec"><div class="rail-lbl">Next up</div><div id="ctx-next" class="rail-sub">Checking the calendar…</div></div>
+      <div class="rail-sec"><div class="rail-lbl">Needs you</div><div id="ctx-notes"><div class="rail-sub">All caught up.</div></div></div>
+      <div class="rail-sec" id="busy-sec" hidden>
+        <div class="rail-lbl">Focus</div>
+        <div class="rail-eq"><span></span><span></span><span></span><span></span><span></span></div>
+        <div id="busy-readout" class="rail-val">Silenced</div>
+        <div class="rail-sub" id="busy-sub">—</div>
+      </div>
+      <div class="rail-sec"><div class="rail-lbl">Working on</div><div id="tool-ticker"></div></div>
+      <div class="rail-sec"><div class="rail-lbl">Usage today</div><div id="usage-readout" class="rail-val">—</div><div class="rail-sub" id="usage-week"></div></div>
+      <div class="rail-sec"><div class="rail-lbl">Heartbeat</div><div id="hb-readout" class="rail-sub">—</div></div>
+    </aside>
   </div>
 
-  <div id="ptab-chat" class="ptab-content active">
+  <div id="ptab-chat" class="ptab-content">
     <div class="mod-card grow">
       <div class="mod-card-head">
         <div class="panel-row-label">Conversation</div>
@@ -1571,7 +661,7 @@ body[data-state="speaking"] .mc-bars span:nth-child(4) { animation-delay: .45s; 
     <div id="settings-accordion"></div>
   </div>
 
-</div>
+</section>
 
 <!-- Drop overlay -->
 
@@ -1613,371 +703,26 @@ if (new URLSearchParams(location.search).get('mini') === '1') {
   document.body.classList.add('mini');
 }
 
-// ── Renderer ───────────────────────────────────────────────────────────────
-const scene  = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 100);
-camera.position.z = 3.2;
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setSize(innerWidth, innerHeight);
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
-renderer.domElement.id = 'vesper-canvas';
-if (VESPER_RENDER_MODE === 'orb') document.body.appendChild(renderer.domElement);
+// ═══ Vesper orb: the original scene (energy core, particle halo, astrolabe armature, comet arc,
+// mic ring), drawn sharper: 900px supersampled canvas, smooth gradient noise, crisp particles ═══
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+document.body.dataset.render = VESPER_RENDER_MODE;
+document.body.dataset.page = 'home';
 
-window.addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
-});
-
-// ── Starfield: layered 2D canvas behind the orb — slow parallax + twinkle ──
-(function initStarfield() {
-  const canvas = document.getElementById('starfield');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  const REDUCE = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let w, h, layers;
-
-  function makeLayers() {
-    const specs = REDUCE
-      ? [{ n: 60, r: [0.5, 1.1], speed: 0, alpha: [0.25, 0.5] }]
-      : [
-          { n: 90,  r: [0.4, 0.9], speed: 0.004, alpha: [0.15, 0.35] },
-          { n: 55,  r: [0.7, 1.4], speed: 0.010, alpha: [0.25, 0.5]  },
-          { n: 28,  r: [1.0, 1.9], speed: 0.020, alpha: [0.35, 0.7]  },
-        ];
-    return specs.map(spec => ({
-      speed: spec.speed,
-      stars: Array.from({ length: spec.n }, () => ({
-        x: Math.random() * w,
-        y: Math.random() * h,
-        r: spec.r[0] + Math.random() * (spec.r[1] - spec.r[0]),
-        a: spec.alpha[0] + Math.random() * (spec.alpha[1] - spec.alpha[0]),
-        phase: Math.random() * Math.PI * 2,
-        twinkleSpeed: 0.4 + Math.random() * 0.8,
-      })),
-    }));
-  }
-
-  function resize() {
-    w = canvas.width = innerWidth;
-    h = canvas.height = innerHeight;
-    layers = makeLayers();
-  }
-  resize();
-  window.addEventListener('resize', resize);
-
-  let t = 0;
-  let lastFrame = 0;
-  (function draw(nowMs) {
-    requestAnimationFrame(draw);
-    if (REDUCE && nowMs - lastFrame < 66) return;  // ~15fps is plenty for a static-ish field
-    lastFrame = nowMs || 0;
-    t += 0.016;
-    ctx.clearRect(0, 0, w, h);
-    layers.forEach(layer => {
-      layer.stars.forEach(s => {
-        // slow downward drift, wrapping — depth read via per-layer speed
-        s.y += layer.speed;
-        if (s.y > h + 2) s.y = -2;
-        const twinkle = REDUCE ? 1 : 0.55 + 0.45 * Math.sin(t * s.twinkleSpeed + s.phase);
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(210,205,235,${(s.a * twinkle).toFixed(3)})`;
-        ctx.fill();
-      });
-    });
-  })(0);
-})();
-
-// ── Orb dock: right-arrow / scroll-down tucks the orb into a corner and
-// maximizes the feed into the centered modules overlay; reverse to undock ──
-let dockToggle = null;
-(function initDock() {
-  const edgeBtn = document.getElementById('panel-edge');
-  const panelEl = document.getElementById('side-panel');
-  const closeBtn = document.getElementById('panel-close');
-  if (!edgeBtn || !panelEl || !closeBtn) return;
-
-  function isDocked() { return document.body.classList.contains('orb-docked'); }
-  function dock() {
-    document.body.classList.add('orb-docked');
-    if (!panelEl.classList.contains('open')) edgeBtn.click();
-    const noticesTab = document.querySelector('.ptab[data-tab="notices"]');
-    if (noticesTab && !noticesTab.classList.contains('active')) noticesTab.click();
-  }
-  function undock() {
-    document.body.classList.remove('orb-docked');
-    if (panelEl.classList.contains('open')) closeBtn.click();
-  }
-  dockToggle = () => { isDocked() ? undock() : dock(); };
-  // Keep state honest if the panel closes some other way (Escape, close button).
-  new MutationObserver(() => {
-    if (!panelEl.classList.contains('open')) document.body.classList.remove('orb-docked');
-  }).observe(panelEl, { attributes: true, attributeFilter: ['class'] });
-
-  let cooldown = false;
-  function cool() { cooldown = true; setTimeout(() => { cooldown = false; }, 700); }
-
-  document.addEventListener('keydown', e => {
-    if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-    if (matchesHotkey(e, VESPER_HOTKEYS.dock) && !isDocked()) { dock(); cool(); }
-    else if (matchesHotkey(e, VESPER_HOTKEYS.undock) && isDocked()) { undock(); cool(); }
-  });
-  document.addEventListener('wheel', e => {
-    if (cooldown) return;
-    if (e.target.closest('#side-panel, #left-rail, #chat-strip')) return;
-    if (e.deltaY > 12 && !isDocked()) { dock(); cool(); }
-    else if (e.deltaY < -12 && isDocked()) { undock(); cool(); }
-  }, { passive: true });
-})();
-
-// ═══ Vesper orb — shader core + astrolabe armature (SOUL canon palette) ═══
 const PALETTE = {
-  core:    0x6a4fc8,  // muted purple — her energy
-  coreHi:  0x8a5fe8,
   steel:   0x565b6e,  // armature linework
   steelHi: 0x8a8fa3,  // engraved ticks
-  accent:  0xc8e64c,  // yellow-green — her eyes; rare, active only
+  accent:  0xc8e64c,  // yellow-green: her eyes
   danger:  0xe6564c,
 };
-
-const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-// ── Energy core: fresnel-lit sphere with in-shader noise surface ───────────
-const coreUniforms = {
-  uTime:    { value: 0 },
-  uEnergy:  { value: 0.22 },
-  uPaused:  { value: 0 },
-  uColor:   { value: new THREE.Color(PALETTE.core) },
-  uColorHi: { value: new THREE.Color(PALETTE.coreHi) },
-};
-const core = new THREE.Mesh(
-  new THREE.SphereGeometry(0.78, 64, 64),
-  new THREE.ShaderMaterial({
-    uniforms: coreUniforms,
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    vertexShader: `
-      varying vec3 vNormal, vView, vPos;
-      void main() {
-        vNormal = normalMatrix * normal;
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vView = -mv.xyz;
-        vPos = position;
-        gl_Position = projectionMatrix * mv;
-      }`,
-    fragmentShader: `
-      uniform float uTime, uEnergy, uPaused;
-      uniform vec3 uColor, uColorHi;
-      varying vec3 vNormal, vView, vPos;
-      float hash(vec3 p) {
-        p = fract(p * 0.3183099 + 0.1); p *= 17.0;
-        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-      }
-      float noise(vec3 x) {
-        vec3 i = floor(x), f = fract(x);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(mix(hash(i), hash(i+vec3(1,0,0)), f.x),
-                       mix(hash(i+vec3(0,1,0)), hash(i+vec3(1,1,0)), f.x), f.y),
-                   mix(mix(hash(i+vec3(0,0,1)), hash(i+vec3(1,0,1)), f.x),
-                       mix(hash(i+vec3(0,1,1)), hash(i+vec3(1,1,1)), f.x), f.y), f.z);
-      }
-      void main() {
-        vec3 q = vPos * 2.4 + vec3(0.0, uTime * 0.15, uTime * 0.09);
-        float n = noise(q) * 0.5 + noise(q * 2.1) * 0.3 + noise(q * 4.3) * 0.2;
-        // limb brightening: real stars glow whiter/brighter at the rim than
-        // the core, so the fresnel term uses a separate, hotter color.
-        float fres = pow(1.0 - abs(dot(normalize(vNormal), normalize(vView))), 2.5);
-        vec3 col = uColor * (0.20 + uEnergy * n * 1.4) + uColorHi * fres * (0.9 + uEnergy * 1.1);
-        float grey = dot(col, vec3(0.299, 0.587, 0.114));
-        col = mix(col, vec3(grey) * 0.55, uPaused);
-        gl_FragColor = vec4(col, 0.92);
-      }`,
-  })
-);
-scene.add(core);
-
-// soft halo shell
-scene.add(new THREE.Mesh(
-  new THREE.SphereGeometry(1.02, 32, 32),
-  new THREE.MeshBasicMaterial({ color: 0x2a1f55, transparent: true, opacity: 0.35,
-    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide })
-));
-
-// ── Particle halo: GPU-displaced points (was a 4000-pt CPU loop) ──────────
-const N = 1500;
-const homeArr  = new Float32Array(N * 3);
-const phaseArr = new Float32Array(N);
-for (let i = 0; i < N; i++) {
-  const theta = Math.random() * Math.PI * 2;
-  const phi   = Math.acos(2 * Math.random() - 1);
-  homeArr[i*3]   = Math.sin(phi) * Math.cos(theta);
-  homeArr[i*3+1] = Math.sin(phi) * Math.sin(theta);
-  homeArr[i*3+2] = Math.cos(phi);
-  phaseArr[i] = Math.random() * Math.PI * 2;
-}
-const haloGeo = new THREE.BufferGeometry();
-haloGeo.setAttribute('position', new THREE.BufferAttribute(homeArr, 3));
-haloGeo.setAttribute('aPhase', new THREE.BufferAttribute(phaseArr, 1));
-const haloUniforms = {
-  uTime:      { value: 0 },
-  uRadius:    { value: 1.0 },
-  uPulseAmp:  { value: 0.03 },
-  uPulseFreq: { value: 0.7 },
-  uColor:     { value: new THREE.Color(PALETTE.core) },
-  uOpacity:   { value: 0.8 },
-};
-const halo = new THREE.Points(haloGeo, new THREE.ShaderMaterial({
-  uniforms: haloUniforms,
-  transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
-  vertexShader: `
-    attribute float aPhase;
-    uniform float uTime, uRadius, uPulseAmp, uPulseFreq;
-    void main() {
-      float pulse = 1.0 + sin(uTime * uPulseFreq + aPhase) * uPulseAmp;
-      vec4 mv = modelViewMatrix * vec4(position * uRadius * pulse, 1.0);
-      gl_PointSize = 5.5 * (1.0 / -mv.z) * 3.2;
-      gl_Position = projectionMatrix * mv;
-    }`,
-  fragmentShader: `
-    uniform vec3 uColor;
-    uniform float uOpacity;
-    void main() {
-      float d = length(gl_PointCoord - 0.5);
-      if (d > 0.5) discard;
-      gl_FragColor = vec4(uColor, smoothstep(0.5, 0.0, d) * uOpacity);
-    }`,
-}));
-scene.add(halo);
-
-// ── Astrolabe armature: engraved rings + instanced ticks + accent arcs ─────
-const armature = new THREE.Group();
-scene.add(armature);
-
-const RING_DEFS = [
-  { r: 1.18, tilt: [Math.PI / 2.6, 0.0,  0.30], ticks: 96,  speed:  0.10, comet: true },
-  { r: 1.38, tilt: [Math.PI / 3.4, 0.0, -0.70], ticks: 64,  speed: -0.07 },
-  { r: 1.58, tilt: [Math.PI / 2.1, 0.5,  1.20], ticks: 128, speed:  0.045 },
-];
-
-// ── Comet arc: single trailing accent arc with a true per-vertex gradient
-// fade (transparent tail -> bright head), color follows the live mode lerp.
-// Built as a raw strip rather than RingGeometry so the fade is explicit. ────
-function makeCometArc(radius, thickness, sweep, segments) {
-  const positions = new Float32Array((segments + 1) * 2 * 3);
-  const progress  = new Float32Array((segments + 1) * 2);
-  for (let i = 0; i <= segments; i++) {
-    const a = (i / segments) * sweep;
-    const cx = Math.cos(a), sx = Math.sin(a);
-    const pr = i / segments; // 0 at tail, 1 at head
-    const vi = i * 2;
-    positions[vi * 3]         = cx * (radius - thickness);
-    positions[vi * 3 + 1]     = sx * (radius - thickness);
-    positions[vi * 3 + 2]     = 0;
-    positions[(vi + 1) * 3]     = cx * (radius + thickness);
-    positions[(vi + 1) * 3 + 1] = sx * (radius + thickness);
-    positions[(vi + 1) * 3 + 2] = 0;
-    progress[vi] = pr;
-    progress[vi + 1] = pr;
-  }
-  const index = [];
-  for (let i = 0; i < segments; i++) {
-    const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
-    index.push(a, b, c,  b, d, c);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('aProgress', new THREE.BufferAttribute(progress, 1));
-  geo.setIndex(index);
-  const uniforms = { uColor: { value: new THREE.Color(PALETTE.accent) }, uOpacity: { value: 0 } };
-  const mat = new THREE.ShaderMaterial({
-    uniforms, transparent: true, blending: THREE.AdditiveBlending,
-    depthWrite: false, side: THREE.DoubleSide,
-    vertexShader: `
-      attribute float aProgress;
-      varying float vProgress;
-      void main() {
-        vProgress = aProgress;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: `
-      uniform vec3 uColor;
-      uniform float uOpacity;
-      varying float vProgress;
-      void main() {
-        float fade = smoothstep(0.0, 1.0, vProgress);
-        gl_FragColor = vec4(uColor, fade * fade * uOpacity);
-      }`,
-  });
-  return new THREE.Mesh(geo, mat);
-}
-
-const rings = RING_DEFS.map(def => {
-  const g = new THREE.Group();      // carries the tilt (state-aligned)
-  const wheel = new THREE.Group();  // spins about the ring's own axis
-  g.add(wheel);
-
-  wheel.add(new THREE.Mesh(
-    new THREE.TorusGeometry(def.r, 0.0022, 6, 160),
-    new THREE.MeshBasicMaterial({ color: PALETTE.steel, transparent: true,
-      opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })
-  ));
-
-  // engraved tick marks — every 8th is a long "cardinal" tick
-  const inst = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(0.0032, 0.026, 0.0032),
-    new THREE.MeshBasicMaterial({ color: PALETTE.steelHi, transparent: true,
-      opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
-    def.ticks
-  );
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
-  const pos = new THREE.Vector3(), scl = new THREE.Vector3();
-  const zAxis = new THREE.Vector3(0, 0, 1);
-  for (let i = 0; i < def.ticks; i++) {
-    const a = (i / def.ticks) * Math.PI * 2;
-    pos.set(Math.cos(a) * def.r, Math.sin(a) * def.r, 0);
-    q.setFromAxisAngle(zAxis, a - Math.PI / 2);  // long axis points radially
-    scl.set(1, i % 8 === 0 ? 1.9 : 1, 1);
-    m4.compose(pos, q, scl);
-    inst.setMatrixAt(i, m4);
-  }
-  wheel.add(inst);
-
-  // single comet arc (only the innermost ring carries it) — mode-colored,
-  // sweeps only when she's actually engaged
-  let arc = null;
-  if (def.comet) {
-    arc = makeCometArc(def.r, 0.011, 0.85, 48);
-    wheel.add(arc);
-  }
-
-  g.rotation.set(def.tilt[0], def.tilt[1], def.tilt[2]);
-  g.userData = { def, wheel, arc, arcOpacity: 0 };
-  armature.add(g);
-  return g;
-});
-
-// ── Mic volume ring ────────────────────────────────────────────────────────
-const volRingMat = new THREE.MeshBasicMaterial({
-  color: PALETTE.accent, transparent: true, opacity: 0,
-  blending: THREE.AdditiveBlending, depthWrite: false,
-});
-const volRing = new THREE.Mesh(new THREE.TorusGeometry(1.08, 0.004, 8, 100), volRingMat);
-scene.add(volRing);
 let volTarget = 0;
-let volAmp    = 0;
-
-// ── Live mic reactivity ─────────────────────────────────────────────────────
-// Independent of the app's own STT pipeline (which reports volume over the
-// websocket as `amplitude` events, above) — this reads the browser's own
-// microphone directly via an AnalyserNode so the orb stays visibly alive
-// even when voice/main.py isn't attached (e.g. a standalone preview). Falls
-// back to a slow synthetic idle pulse if mic access is denied/unavailable.
+let volAmp = 0;
 let micAmp = 0;
 let micLive = false;
-let backendAttached = false; // set by ws.onopen below — proves voice/main.py is running
+let backendAttached = false; // set by ws.onopen: proves the app is running
+
+// Live mic reactivity, independent of the app's STT pipeline. Falls back to a slow synthetic pulse.
 function initMicReactivity() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
   navigator.mediaDevices.getUserMedia({ audio: true, video: false })
@@ -2002,14 +747,9 @@ function initMicReactivity() {
         micAmp += (Math.min(rms * 5, 1) - micAmp) * 0.25;
       })();
     })
-    .catch(() => { micLive = false; }); // denied/unavailable — synthetic fallback in getMicAmp()
+    .catch(() => { micLive = false; });
 }
-// Give the websocket a couple seconds to prove voice/main.py is attached
-// (ws.onopen) before falling back to asking the browser/OS for mic
-// permission — avoids the prompt on every normal launch, keeping it only
-// for a standalone preview with no backend loop. Note: this can't wait on
-// an actual 'amplitude' event instead — the backend only emits those while
-// a PTT recording is in progress, which never happens on a passive launch.
+// Give the websocket a couple of seconds to prove the app is attached before asking for the mic.
 if (VESPER_RENDER_MODE === 'orb') {
   setTimeout(() => { if (!backendAttached) initMicReactivity(); }, 2000);
 }
@@ -2018,25 +758,14 @@ function getMicAmp(tNow) {
   return REDUCED ? 0.12 : 0.16 + 0.10 * Math.sin(tNow * 0.55); // slow synthetic idle pulse
 }
 
-// ── State choreography ─────────────────────────────────────────────────────
-// energy: core noise intensity · ringMul: armature speed multiplier ·
-// align: rings ease to a flat aligned plane · arc: accent arc opacity
-//
-// Color is driven separately (see MODE_COLORS below): four modes carry a
-// distinct, user-facing color — default (hot blue-white star), listening
-// (her eyes — yellow-green alert), thinking (solar flare), speaking (violet
-// nebula). idle reads as "default"; error keeps its own hardcoded danger red
-// since it isn't one of the four modes. Each mode also has a `coreHi` — a
-// brighter/whiter color for the shader's fresnel rim, since real stars glow
-// whiter at the limb than at the core (see uColorHi in the core shader above).
+// ── State choreography (unchanged from the original) ──
+// energy: core noise intensity · ringMul: armature speed · align: rings flatten to one plane · arc: accent arc opacity
 const MODE_COLORS = {
-  default:   { core: 0xdce8ff, coreHi: 0xffffff },  // blue-white hot star (Sirius/Vega)
-  listening: { core: 0xc8e64c, coreHi: 0xe8ffb8 },  // her eyes -> pale bright lime rim
-  thinking:  { core: 0xff5a2e, coreHi: 0xffd24a },  // solar flare -> white-hot yellow tip
-  speaking:  { core: 0xb84fff, coreHi: 0xff7fe0 },  // violet nebula -> magenta edge
+  default:   { core: 0xdce8ff, coreHi: 0xffffff },  // blue-white hot star
+  listening: { core: 0xc8e64c, coreHi: 0xe8ffb8 },  // her eyes
+  thinking:  { core: 0xff5a2e, coreHi: 0xffd24a },  // solar flare
+  speaking:  { core: 0xb84fff, coreHi: 0xff7fe0 },  // violet nebula
 };
-const COLOR_LERP_RATE = 0.045; // ~1.2s to settle after a mode switch
-
 const STATES = {
   idle:      { energy: 0.22, ringMul: 1.0, align: 0, arc: 0.0,  mode: 'default',   pr: 1.00, pa: 0.030, pf: 0.7 },
   listening: { energy: 0.42, ringMul: 0.3, align: 1, arc: 0.85, mode: 'listening', pr: 0.90, pa: 0.050, pf: 2.2 },
@@ -2044,139 +773,279 @@ const STATES = {
   speaking:  { energy: 0.65, ringMul: 1.6, align: 0, arc: 0.30, mode: 'speaking',  pr: 0.95, pa: 0.140, pf: 4.2 },
   error:     { energy: 0.50, ringMul: 0.4, align: 0, arc: 0.0,  mode: null,        pr: 0.95, pa: 0.050, pf: 1.1 },
 };
-function targetColorFor(s) {
-  const def = STATES[s];
-  if (!def || !def.mode) return PALETTE.danger;
-  return MODE_COLORS[def.mode].core;
-}
-function targetColorForHi(s) {
-  const def = STATES[s];
-  if (!def || !def.mode) return PALETTE.danger;
-  return MODE_COLORS[def.mode].coreHi;
-}
-
+const STATE_LABELS = { idle: 'Standing by', listening: 'Listening', thinking: 'Thinking it over', speaking: 'Speaking', error: 'Something broke' };
 let state = 'idle';
-const cur = { energy: 0.22, ringMul: 1.0, align: 0, pr: 1.0, pa: 0.03, pf: 0.7, paused: 0 };
-const curColor = new THREE.Color(MODE_COLORS.default.core);
-const curColorHi = new THREE.Color(MODE_COLORS.default.coreHi);
 
 function setState(s) {
   if (!STATES[s]) return;
   state = s;
-  document.body.dataset.state = s;  // lets pure-CSS HUD accents (waveforms, equalizers) react per state
+  document.body.dataset.state = s;  // lets pure-CSS accents (mini capsule) react per state
   const rs = document.getElementById('rail-state');
-  if (rs) { rs.textContent = s.toUpperCase(); rs.className = 'rail-val ' + s; }
-  const pd = document.getElementById('presence-dot');
-  if (pd) pd.className = s;
+  if (rs) { rs.textContent = STATE_LABELS[s]; rs.dataset.state = s; }
+  const ns = document.getElementById('nav-state');
+  if (ns) ns.textContent = STATE_LABELS[s];
 }
 
-// Per-tab remark for the overlay presence strip — dry, one line, Vesper.
+// Page titles and Vesper's dry one-liners for each page.
+const TAB_TITLES = { home: 'Home', chat: 'Conversation', notices: 'Notices', finance: 'Finance', calendar: 'Calendar',
+  jobs: 'Jobs', workspace: 'Workspace', heartbeat: 'Heartbeat', settings: 'Config' };
 const PRESENCE_REMARKS = {
-  chat:     'Talk if you must. I\'m listening.',
-  notices:  'Things I flagged. You\'re welcome.',
-  finance:  'Your money. Let\'s get this over with.',
-  calendar: 'What\'s coming. Don\'t shoot the messenger.',
+  chat:      'Everything we said today. Mostly me.',
+  notices:   'Things I flagged. You\'re welcome.',
+  finance:   'Your money. Let\'s get this over with.',
+  calendar:  'What\'s coming. Don\'t shoot the messenger.',
+  jobs:      'Openings I found. Read them or don\'t.',
   workspace: 'Drafts and scratch. Nothing here is sent.',
-  settings: 'Knobs and dials. Don\'t break anything.',
+  heartbeat: 'What I do when you\'re not looking.',
+  settings:  'Knobs and dials. Don\'t break anything.',
 };
 function setPresence(tab) {
+  document.body.dataset.page = tab;
   const el = document.getElementById('presence-remark');
-  if (el) el.textContent = PRESENCE_REMARKS[tab] || 'Modules. Since you insist.';
+  if (el) el.textContent = PRESENCE_REMARKS[tab] || '';
+  const h = document.getElementById('pg-title');
+  if (h) h.textContent = TAB_TITLES[tab] || '';
 }
 
-// ── Render loop ────────────────────────────────────────────────────────────
-let t = 0;
-let lastFrame = 0;
-let lastStutter = 0;
+// ── The scene ──
+const GLW = 900;  // fixed internal render size; CSS scales it, so it stays crisp on any display
+const glc = document.getElementById('orb-gl');
+let renderer = null;
+function buildOrb() {
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas: glc, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(1);
+    renderer.setSize(GLW, GLW, false);
+    renderer.setClearColor(0x000000, 0);
+  } catch (e) { renderer = null; return null; }
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+  camera.position.z = 4.9;
+  const cur = { energy: 0.22, ringMul: 1, align: 0, pr: 1, pa: 0.03, pf: 0.7, paused: 0 };
+  const curColor = new THREE.Color(MODE_COLORS.default.core), curColorHi = new THREE.Color(MODE_COLORS.default.coreHi), tmp = new THREE.Color();
+  const ADD = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false };
+
+  // gradient noise: smooth, no blocky value-noise cells
+  const NOISE = `
+    vec3 hash33(vec3 p){p=vec3(dot(p,vec3(127.1,311.7,74.7)),dot(p,vec3(269.5,183.3,246.1)),dot(p,vec3(113.5,271.9,124.6)));return -1.0+2.0*fract(sin(p)*43758.5453123);}
+    float gnoise(vec3 p){vec3 i=floor(p),f=fract(p),u=f*f*f*(f*(f*6.0-15.0)+10.0);
+      return mix(mix(mix(dot(hash33(i),f),dot(hash33(i+vec3(1,0,0)),f-vec3(1,0,0)),u.x),
+                     mix(dot(hash33(i+vec3(0,1,0)),f-vec3(0,1,0)),dot(hash33(i+vec3(1,1,0)),f-vec3(1,1,0)),u.x),u.y),
+                 mix(mix(dot(hash33(i+vec3(0,0,1)),f-vec3(0,0,1)),dot(hash33(i+vec3(1,0,1)),f-vec3(1,0,1)),u.x),
+                     mix(dot(hash33(i+vec3(0,1,1)),f-vec3(0,1,1)),dot(hash33(i+vec3(1,1,1)),f-vec3(1,1,1)),u.x),u.y),u.z);}
+    float vnoise(vec3 p){return clamp(gnoise(p)*0.9+0.5,0.0,1.0);}`;
+
+  // energy core: same shading as the original, smoother noise, dithered against banding
+  const coreU = { uTime: { value: 0 }, uEnergy: { value: 0.22 }, uPaused: { value: 0 }, uColor: { value: new THREE.Color() }, uColorHi: { value: new THREE.Color() } };
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.78, 128, 96), new THREE.ShaderMaterial({
+    uniforms: coreU, ...ADD,
+    vertexShader: `varying vec3 vNormal,vView,vPos;void main(){vNormal=normalMatrix*normal;vec4 mv=modelViewMatrix*vec4(position,1.0);vView=-mv.xyz;vPos=position;gl_Position=projectionMatrix*mv;}`,
+    fragmentShader: `
+      uniform float uTime,uEnergy,uPaused;uniform vec3 uColor,uColorHi;varying vec3 vNormal,vView,vPos;
+      ${NOISE}
+      void main(){
+        vec3 q=vPos*2.4+vec3(0.0,uTime*0.15,uTime*0.09);
+        float n=vnoise(q)*0.5+vnoise(q*2.1)*0.3+vnoise(q*4.3)*0.2;
+        float fres=pow(1.0-abs(dot(normalize(vNormal),normalize(vView))),2.5);
+        vec3 col=uColor*(0.20+uEnergy*n*1.4)+uColorHi*fres*(0.9+uEnergy*1.1);
+        float grey=dot(col,vec3(0.299,0.587,0.114));
+        col=mix(col,vec3(grey)*0.55,uPaused);
+        col+=(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715))))-0.5)/255.0;
+        gl_FragColor=vec4(col,0.92);
+      }` }));
+  scene.add(core);
+
+  // soft halo shell, as in the original
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(1.02, 64, 64), new THREE.MeshBasicMaterial({
+    color: 0x2a1f55, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide })));
+
+  // particle halo: GPU-displaced points with crisp, anti-aliased edges
+  const N = 1800, home = new Float32Array(N * 3), ph = new Float32Array(N), sz = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const th = Math.random() * 6.2832, phi = Math.acos(2 * Math.random() - 1);
+    home[i*3] = Math.sin(phi) * Math.cos(th); home[i*3+1] = Math.sin(phi) * Math.sin(th); home[i*3+2] = Math.cos(phi);
+    ph[i] = Math.random() * 6.2832; sz[i] = 0.85 + Math.random() * 0.3;
+  }
+  const haloGeo = new THREE.BufferGeometry();
+  haloGeo.setAttribute('position', new THREE.BufferAttribute(home, 3));
+  haloGeo.setAttribute('aPhase', new THREE.BufferAttribute(ph, 1));
+  haloGeo.setAttribute('aSize', new THREE.BufferAttribute(sz, 1));
+  const haloU = { uTime: { value: 0 }, uRadius: { value: 1 }, uPulseAmp: { value: 0.03 }, uPulseFreq: { value: 0.7 }, uPx: { value: 21 },
+    uColor: { value: new THREE.Color() }, uOpacity: { value: 0.8 } };
+  const halo = new THREE.Points(haloGeo, new THREE.ShaderMaterial({ uniforms: haloU, ...ADD,
+    vertexShader: `attribute float aPhase,aSize;uniform float uTime,uRadius,uPulseAmp,uPulseFreq,uPx;
+      void main(){float pulse=1.0+sin(uTime*uPulseFreq+aPhase)*uPulseAmp;vec4 mv=modelViewMatrix*vec4(position*uRadius*pulse,1.0);
+        gl_PointSize=aSize*uPx/-mv.z;gl_Position=projectionMatrix*mv;}`,
+    fragmentShader: `uniform vec3 uColor;uniform float uOpacity;
+      void main(){float d=length(gl_PointCoord-0.5)*2.0;if(d>1.0)discard;gl_FragColor=vec4(uColor,smoothstep(1.0,0.72,d)*uOpacity*0.8);}` }));
+  scene.add(halo);
+
+  // background stars
+  const SN = 900, sp = new Float32Array(SN * 3), ss = new Float32Array(SN), sph = new Float32Array(SN);
+  for (let i = 0; i < SN; i++) {
+    const r = 7 + Math.random() * 9, th = Math.random() * 6.2832, phi = Math.acos(2 * Math.random() - 1);
+    sp[i*3] = Math.sin(phi) * Math.cos(th) * r; sp[i*3+1] = Math.sin(phi) * Math.sin(th) * r; sp[i*3+2] = Math.cos(phi) * r;
+    ss[i] = 0.5 + Math.random() * 1.5; sph[i] = Math.random() * 6.2832;
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+  starGeo.setAttribute('aSize', new THREE.BufferAttribute(ss, 1));
+  starGeo.setAttribute('aPhase', new THREE.BufferAttribute(sph, 1));
+  const starU = { uTime: { value: 0 } };
+  const stars = new THREE.Points(starGeo, new THREE.ShaderMaterial({ uniforms: starU, ...ADD,
+    vertexShader: `attribute float aSize,aPhase;uniform float uTime;varying float vTw;void main(){vTw=0.55+0.45*sin(uTime*(0.6+aPhase*0.15)+aPhase*5.0);gl_PointSize=aSize*2.2;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+    fragmentShader: `varying float vTw;void main(){float d=length(gl_PointCoord-0.5)*2.0;if(d>1.0)discard;gl_FragColor=vec4(0.78,0.82,1.0,smoothstep(1.0,0.55,d)*0.5*vTw);}` }));
+  scene.add(stars);
+
+  // astrolabe armature: engraved rings + instanced ticks + comet arc
+  const armature = new THREE.Group(); scene.add(armature);
+  const RING_DEFS = [
+    { r: 1.18, tilt: [Math.PI / 2.6, 0.0,  0.30], ticks: 96,  speed:  0.10, comet: true },
+    { r: 1.38, tilt: [Math.PI / 3.4, 0.0, -0.70], ticks: 64,  speed: -0.07 },
+    { r: 1.58, tilt: [Math.PI / 2.1, 0.5,  1.20], ticks: 128, speed:  0.045 },
+  ];
+  function makeArc(radius, thick, sweep, segs) {
+    const pos = new Float32Array((segs + 1) * 6), prog = new Float32Array((segs + 1) * 2), idx = [];
+    for (let i = 0; i <= segs; i++) {
+      const a = i / segs * sweep, c = Math.cos(a), s = Math.sin(a), v = i * 2;
+      pos.set([c * (radius - thick), s * (radius - thick), 0, c * (radius + thick), s * (radius + thick), 0], v * 3);
+      prog[v] = prog[v + 1] = i / segs;
+    }
+    for (let i = 0; i < segs; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('aProgress', new THREE.BufferAttribute(prog, 1));
+    g.setIndex(idx);
+    return new THREE.Mesh(g, new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: new THREE.Color(PALETTE.accent) }, uOpacity: { value: 0 } }, ...ADD, side: THREE.DoubleSide,
+      vertexShader: `attribute float aProgress;varying float vP;void main(){vP=aProgress;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+      fragmentShader: `uniform vec3 uColor;uniform float uOpacity;varying float vP;void main(){float f=smoothstep(0.0,1.0,vP);gl_FragColor=vec4(uColor,f*f*uOpacity);}` }));
+  }
+  const rings = RING_DEFS.map(def => {
+    const g = new THREE.Group(), wheel = new THREE.Group(); g.add(wheel);
+    wheel.add(new THREE.Mesh(new THREE.TorusGeometry(def.r, 0.0024, 10, 360),
+      new THREE.MeshBasicMaterial({ color: PALETTE.steel, ...ADD, opacity: 0.5 })));
+    const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.0034, 0.026, 0.0034),
+      new THREE.MeshBasicMaterial({ color: PALETTE.steelHi, ...ADD, opacity: 0.55 }), def.ticks);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), z = new THREE.Vector3(0, 0, 1);
+    for (let i = 0; i < def.ticks; i++) {
+      const a = i / def.ticks * Math.PI * 2;
+      p.set(Math.cos(a) * def.r, Math.sin(a) * def.r, 0); q.setFromAxisAngle(z, a - Math.PI / 2);
+      s.set(1, i % 8 === 0 ? 1.9 : 1, 1); m4.compose(p, q, s); inst.setMatrixAt(i, m4);
+    }
+    wheel.add(inst);
+    let arc = null;
+    if (def.comet) { arc = makeArc(def.r, 0.011, 0.85, 160); wheel.add(arc); }
+    g.rotation.set(def.tilt[0], def.tilt[1], def.tilt[2]);
+    g.userData = { def, wheel, arc, arcOpacity: 0 };
+    armature.add(g);
+    return g;
+  });
+
+  // mic / voice ring
+  const volMat = new THREE.MeshBasicMaterial({ color: PALETTE.accent, ...ADD, opacity: 0 });
+  const volRing = new THREE.Mesh(new THREE.TorusGeometry(1.08, 0.004, 12, 256), volMat);
+  scene.add(volRing);
+
+  function step(dt, T, paused) {
+    const tgt = STATES[state], f = 1 - Math.pow(0.95, dt * 60), F = a => 1 - Math.pow(1 - a, dt * 60);
+    cur.energy  += ((paused ? 0.08 : (REDUCED ? Math.min(tgt.energy, 0.3) : tgt.energy)) - cur.energy) * f;
+    cur.ringMul += ((paused || REDUCED ? 0 : tgt.ringMul) - cur.ringMul) * (paused ? F(0.03) : f);
+    for (const k of ['align', 'pr', 'pa', 'pf']) cur[k] += (tgt[k] - cur[k]) * f;
+    cur.paused  += ((paused ? 1 : 0) - cur.paused) * F(0.06);
+    const col = tgt.mode ? MODE_COLORS[tgt.mode] : { core: PALETTE.danger, coreHi: PALETTE.danger };
+    const ce = F(0.045);
+    curColor.lerp(tmp.set(col.core), ce); curColorHi.lerp(tmp.set(col.coreHi), ce);
+    const root = document.documentElement.style;
+    root.setProperty('--mode-r', Math.round(curColor.r * 255));
+    root.setProperty('--mode-g', Math.round(curColor.g * 255));
+    root.setProperty('--mode-b', Math.round(curColor.b * 255));
+
+    const amp = getMicAmp(T);
+    coreU.uTime.value = T; coreU.uEnergy.value = cur.energy; coreU.uPaused.value = cur.paused;
+    coreU.uColor.value.copy(curColor); coreU.uColorHi.value.copy(curColorHi);
+    core.scale.setScalar((1 + (state === 'speaking' ? Math.sin(T * 4.2) * 0.045 : 0)) * (1 + amp * 0.10));
+
+    haloU.uTime.value = T; haloU.uRadius.value = cur.pr; haloU.uPulseAmp.value = REDUCED ? 0.015 : cur.pa; haloU.uPulseFreq.value = cur.pf;
+    haloU.uColor.value.copy(curColor).lerp(curColorHi, 0.4);
+    haloU.uOpacity.value = Math.min(1.25, (0.9 - cur.paused * 0.5) * (1 + amp * 0.35));
+    halo.rotation.y += 0.132 * dt * (paused ? 0.2 : 1);
+    starU.uTime.value = T; stars.rotation.y += 0.02 * dt;
+
+    rings.forEach((g, ri) => {
+      const { def, wheel, arc } = g.userData;
+      wheel.rotation.z += def.speed * cur.ringMul * dt;
+      const a = cur.align;
+      g.rotation.x = def.tilt[0] * (1 - a) + (Math.PI / 2.5 + ri * 0.06) * a;
+      g.rotation.y = def.tilt[1] * (1 - a);
+      g.rotation.z = def.tilt[2] * (1 - a) + ri * 0.4 * a;
+      if (arc) {
+        g.userData.arcOpacity += (tgt.arc - g.userData.arcOpacity) * f * 1.2;
+        arc.material.uniforms.uOpacity.value = g.userData.arcOpacity * (1 - cur.paused);
+        arc.material.uniforms.uColor.value.copy(curColorHi);
+        if (!REDUCED) arc.rotation.z += 1.25 * dt;
+      }
+    });
+    armature.rotation.y += (paused || REDUCED ? 0 : 0.0006 * cur.ringMul) * dt * 60;
+
+    volAmp += (volTarget - volAmp) * F(0.18);
+    volTarget *= Math.pow(0.82, dt * 60);
+    if (state === 'listening') { volMat.color.setHex(PALETTE.accent); volMat.opacity = volAmp * 0.9; volRing.scale.setScalar(1 + volAmp * 0.12); }
+    else if (state === 'speaking') { const s = 0.5 + 0.5 * Math.sin(T * 4.2); volMat.color.setHex(0x7a55d8); volMat.opacity = s * 0.5; volRing.scale.setScalar(1 + s * 0.15); }
+    else { volMat.opacity = 0; volRing.scale.setScalar(1); }
+    renderer.render(scene, camera);
+  }
+  return { step };
+}
+
+const orb = (VESPER_RENDER_MODE === 'orb' && !document.body.classList.contains('mini')) ? buildOrb() : null;
+
+// the small orb in the nav is cropped from the same render
+const miniCv = document.getElementById('orb-mini');
+const miniCtx = miniCv ? miniCv.getContext('2d') : null;
+function blitMini() {
+  if (!miniCtx) return;
+  const w = miniCv.width;
+  miniCtx.clearRect(0, 0, w, w);
+  miniCtx.save();
+  miniCtx.beginPath(); miniCtx.arc(w / 2, w / 2, w / 2, 0, 6.2832); miniCtx.fillStyle = '#090a14'; miniCtx.fill(); miniCtx.clip();
+  const s = GLW * 0.5, off = (GLW - s) / 2;
+  miniCtx.drawImage(glc, off, off, s, s, 0, 0, w, w);
+  miniCtx.restore();
+}
+
+let t = 0, lastFrame = 0;
 function animate(nowMs) {
   requestAnimationFrame(animate);
   if (REDUCED && nowMs - lastFrame < 33) return;  // ~30 fps under reduced motion
+  const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrame) / 1000));
   lastFrame = nowMs || 0;
-  t += 0.016;
-
+  t += dt;
   const paused = document.body.classList.contains('paused') || document.body.classList.contains('silenced');
-  const tgt = STATES[state];
-  const lf = 0.05;
-
-  cur.energy  += ((paused ? 0.08 : (REDUCED ? Math.min(tgt.energy, 0.3) : tgt.energy)) - cur.energy) * lf;
-  cur.ringMul += ((paused || REDUCED ? 0 : tgt.ringMul) - cur.ringMul) * (paused ? 0.03 : lf);
-  cur.align   += (tgt.align - cur.align) * lf;
-  cur.pr      += (tgt.pr - cur.pr) * lf;
-  cur.pa      += (tgt.pa - cur.pa) * lf;
-  cur.pf      += (tgt.pf - cur.pf) * lf;
-  cur.paused  += ((paused ? 1 : 0) - cur.paused) * 0.06;
-  curColor.lerp(new THREE.Color(targetColorFor(state)), COLOR_LERP_RATE);
-  curColorHi.lerp(new THREE.Color(targetColorForHi(state)), COLOR_LERP_RATE);
-  document.documentElement.style.setProperty('--mode-r', Math.round(curColor.r * 255));
-  document.documentElement.style.setProperty('--mode-g', Math.round(curColor.g * 255));
-  document.documentElement.style.setProperty('--mode-b', Math.round(curColor.b * 255));
-
-  // core
-  const micAmp = getMicAmp(t);
-  coreUniforms.uTime.value = t;
-  coreUniforms.uEnergy.value = cur.energy;
-  coreUniforms.uPaused.value = cur.paused;
-  coreUniforms.uColor.value.copy(curColor);
-  coreUniforms.uColorHi.value.copy(curColorHi);
-  const spkPulse = state === 'speaking' ? Math.sin(t * 4.2) * 0.045 : 0;
-  core.scale.setScalar((1 + spkPulse) * (1 + micAmp * 0.10));
-
-  // halo — blended toward the hotter rim color so the sparkle reads
-  // brighter/whiter than the body, like dust lit by a nearby star
-  haloUniforms.uTime.value = t;
-  haloUniforms.uRadius.value = cur.pr;
-  haloUniforms.uPulseAmp.value = REDUCED ? 0.015 : cur.pa;
-  haloUniforms.uPulseFreq.value = cur.pf;
-  haloUniforms.uColor.value.copy(curColor).lerp(curColorHi, 0.4);
-  haloUniforms.uOpacity.value = Math.min(1.25, (0.9 - cur.paused * 0.5) * (1 + micAmp * 0.35));
-  halo.rotation.y += 0.0022 * (paused ? 0.2 : 1);
-
-  // armature: spin each wheel; error state stutters in quantized jolts
-  const stutterStep = state === 'error' && Math.floor(t * 2.5) !== lastStutter;
-  if (stutterStep) lastStutter = Math.floor(t * 2.5);
-  rings.forEach((g, ri) => {
-    const { def, wheel, arc } = g.userData;
-    if (state === 'error') {
-      if (stutterStep) wheel.rotation.z += def.speed > 0 ? 0.11 : -0.11;
-    } else {
-      wheel.rotation.z += def.speed * cur.ringMul * 0.016;
-    }
-    // listening: tilts ease toward a shared visible plane (slightly offset per
-    // ring so they read as concentric dials, not one edge-on line)
-    const a = cur.align;
-    g.rotation.x = def.tilt[0] * (1 - a) + (Math.PI / 2.5 + ri * 0.06) * a;
-    g.rotation.y = def.tilt[1] * (1 - a);
-    g.rotation.z = def.tilt[2] * (1 - a) + ri * 0.4 * a;
-    // single comet arc: fade + independent sweep, color follows live mode
-    if (arc) {
-      g.userData.arcOpacity += (tgt.arc - g.userData.arcOpacity) * 0.06;
-      arc.material.uniforms.uOpacity.value = g.userData.arcOpacity * (1 - cur.paused);
-      arc.material.uniforms.uColor.value.copy(curColorHi);
-      if (!REDUCED) arc.rotation.z += 0.02;
-    }
-  });
-  armature.rotation.y += (paused || REDUCED ? 0 : 0.0006 * cur.ringMul);
-
-  // mic volume ring
-  volAmp += (volTarget - volAmp) * 0.18;
-  volTarget *= 0.82;
-  if (state === 'listening') {
-    volRingMat.color.set(PALETTE.accent);
-    volRingMat.opacity = volAmp * 0.9;
-    volRing.scale.setScalar(1 + volAmp * 0.12);
-  } else if (state === 'speaking') {
-    const spk = 0.5 + 0.5 * Math.sin(t * 4.2);
-    volRingMat.color.set(0x7a55d8);
-    volRingMat.opacity = spk * 0.5;
-    volRing.scale.setScalar(1 + spk * 0.15);
-  } else {
-    volRingMat.opacity = 0;
-    volRing.scale.setScalar(1);
-  }
-
-  renderer.render(scene, camera);
+  if (orb) { orb.step(dt, t, paused); blitMini(); }
 }
-if (VESPER_RENDER_MODE === 'orb' && !document.body.classList.contains('mini')) animate(0);
+if (orb) requestAnimationFrame(animate);
+if (!orb && VESPER_RENDER_MODE === 'orb' && glc) document.getElementById('sky').style.background = 'radial-gradient(circle, rgb(var(--mode-r), var(--mode-g), var(--mode-b)) 0 12%, transparent 32%), var(--sky)';
+
+// jump from a Home panel to a page
+document.addEventListener('click', e => {
+  const g = e.target.closest('[data-goto]');
+  if (!g) return;
+  const tabBtn = document.querySelector('.ptab[data-tab="' + g.dataset.goto + '"]');
+  if (tabBtn) tabBtn.click();
+});
+
+// Next up: the first upcoming event, same endpoint the Calendar page uses
+async function loadNextUp() {
+  const el = document.getElementById('ctx-next');
+  if (!el) return;
+  try {
+    const d = await (await vfetch('/cmd/calendar')).json();
+    const ev = (d.events || [])[0];
+    el.innerHTML = ev
+      ? `<div class="next-title">${escHtml(ev.summary || ev.title || ev.name || '(no title)')}</div><div class="rail-sub">${escHtml(fmtCalStart(ev.start || ev.date || ev.datetime || ''))}</div>`
+      : 'Nothing scheduled. Enjoy it.';
+  } catch (_) { el.textContent = 'Calendar is offline.'; }
+}
 
 // ── Text input bar ─────────────────────────────────────────────────────────
 (function initInput() {
@@ -2207,36 +1076,9 @@ if (VESPER_RENDER_MODE === 'orb' && !document.body.classList.contains('mini')) a
 
 // ── Side panel ─────────────────────────────────────────────────────────────
 (function initPanel() {
-  const edge  = document.getElementById('panel-edge');
-  const close = document.getElementById('panel-close');
-  const panel = document.getElementById('side-panel');
   const tabs  = document.querySelectorAll('.ptab');
   const panes = document.querySelectorAll('.ptab-content');
 
-  function openPanel() {
-    panel.classList.add('open');
-    edge.classList.add('hidden');
-    const activeTab = document.querySelector('.ptab.active');
-    if (activeTab) {
-      const t = activeTab.dataset.tab;
-      setPresence(t);
-      if (t === 'notices') loadNotices();
-      if (t === 'chat') scrollChatToBottom();
-      if (t === 'calendar') loadCalendar();
-      if (t === 'settings') loadSettingsPanel();
-      if (t === 'jobs') loadJobs();
-      if (t === 'workspace') loadWorkspace();
-      if (t === 'heartbeat') loadHeartbeatStatus();
-    }
-  }
-
-  function closePanel() {
-    panel.classList.remove('open');
-    edge.classList.remove('hidden');
-  }
-
-  edge.addEventListener('click', openPanel);
-  close.addEventListener('click', closePanel);
 
   tabs.forEach(tab => {
     tab.addEventListener('click', () => {
@@ -2341,7 +1183,7 @@ function addChatBubble(role, content) {
   if (strip) {
     const line = document.createElement('div');
     line.className = 'strip-line ' + role;
-    line.innerHTML = `<span class="who">${role === 'user' ? 'YOU' : 'VESPER'}</span>${escHtml(content)}`;
+    line.innerHTML = `<span class="who">${role === 'user' ? 'You' : 'Vesper'}</span>${escHtml(content)}`;
     strip.insertBefore(line, strip.firstChild);
     while (strip.children.length > 60) strip.removeChild(strip.lastChild);
   }
@@ -2352,7 +1194,7 @@ function addChatBubble(role, content) {
     const div = document.createElement('div');
     div.className = 'chat-bubble ' + role;
     const time = new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    div.innerHTML = `<span>${escHtml(content)}</span><span class="bubble-time">${time}</span>`;
+    div.innerHTML = `<span class="who">${role === 'user' ? 'You' : 'Vesper'}<span class="bubble-time">${time}</span></span><span>${escHtml(content)}</span>`;
     hist.appendChild(div);
   });
   scrollChatToBottom();
@@ -2381,6 +1223,12 @@ async function loadNotices() {
     if (ma) ma.hidden = unread === 0;
     const ca = document.getElementById('feed-clearall');
     if (ca) ca.hidden = notices.length === 0;
+    const cn = document.getElementById('ctx-notes');
+    if (cn) {
+      const top = notices.filter(n => !n.read).slice(0, 2);
+      cn.innerHTML = top.length ? top.map(n => `<button class="ctx-note${n.level === 'URGENT' ? ' urgent' : ''}" data-goto="notices"><span class="dot"></span><span>${escHtml(n.text || '')}</span></button>`).join('')
+        : '<div class="rail-sub">All caught up.</div>';
+    }
     targets.forEach(list => {
       list.innerHTML = '';
       if (!notices.length) {
@@ -2434,7 +1282,7 @@ async function updateNoticeBadge() {
     const d = await r.json();
     const unread = (d.notices || []).filter(n => !n.read).length;
     const badge = document.getElementById('notice-badge');
-    if (badge) badge.classList.toggle('visible', unread > 0);
+    if (badge) { badge.textContent = unread; badge.classList.toggle('visible', unread > 0); }
   } catch (_) {}
 }
 updateNoticeBadge();
@@ -2545,6 +1393,7 @@ runBootChecklist();
       const active = document.querySelector('.ptab.active');
       const openTab = active ? active.dataset.tab : null;
       if (ev.scope === 'calendar' && openTab === 'calendar') loadCalendar();
+      if (ev.scope === 'calendar') loadNextUp();
     }
   };
   const ping = setInterval(() => ws.readyState === 1 && ws.send('ping'), 20000);
@@ -2555,7 +1404,7 @@ runBootChecklist();
 function setConn(up) {
   const el = document.getElementById('conn-status');
   if (!el) return;
-  el.textContent = up ? '● LINKED' : '○ OFFLINE';
+  el.textContent = up ? 'Connected' : 'Offline';
   el.classList.toggle('online', up);
   el.classList.toggle('offline', !up);
 }
@@ -2588,10 +1437,10 @@ function showConfirmCard(ev) {
   const ring = document.getElementById('confirm-countdown');
   const t0 = Date.now(), total = (ev.timeout_s || 30) * 1000;
   clearInterval(confirmTimer);
-  ring.style.setProperty('--pct', '360deg');
+  ring.style.setProperty('--p', '100%');
   confirmTimer = setInterval(() => {
     const left = Math.max(0, 1 - (Date.now() - t0) / total);
-    ring.style.setProperty('--pct', (left * 360) + 'deg');
+    ring.style.setProperty('--p', (left * 100) + '%');
     if (left <= 0) hideConfirmCard(confirmId);
   }, 100);
 }
@@ -2622,6 +1471,9 @@ let isPaused = false;
 function setPaused(p) {
   isPaused = p;
   pausedChip.hidden = !p;
+  pauseBtn.setAttribute('aria-checked', String(!p));
+  const proSub = document.getElementById('pro-sub');
+  if (proSub) proSub.textContent = p ? 'Paused. I only reply to you.' : 'On. Pause any time.';
   pauseBtn.classList.toggle('active', p);
   document.body.classList.toggle('paused', p);
 }
@@ -2656,13 +1508,13 @@ const usageEl = document.getElementById('usage-readout');
 function updateUsage(ev) {
   const tok = (ev.today_in || 0) + (ev.today_out || 0);
   const tokStr = tok >= 1000 ? (tok / 1000).toFixed(1) + 'K' : String(tok);
-  usageEl.textContent = '$' + (ev.today_cost || 0).toFixed(4) + ' · ' + tokStr + ' TOK';
+  usageEl.textContent = '$' + (ev.today_cost || 0).toFixed(2) + ' · ' + tokStr + ' tokens';
 }
 vfetch('/cmd/usage').then(r => r.json()).then(d => {
   const t = d.today || {};
   updateUsage({ today_cost: t.cost_usd, today_in: t.input_tokens, today_out: t.output_tokens });
   const w = document.getElementById('usage-week');
-  if (w && d.week) w.textContent = '7-day $' + (d.week.cost_usd || 0).toFixed(4);
+  if (w && d.week) w.textContent = 'This week $' + (d.week.cost_usd || 0).toFixed(2);
 }).catch(() => {});
 
 // ── Perimeter rails boot ────────────────────────────────────────────────────
@@ -2675,7 +1527,7 @@ vfetch('/cmd/usage').then(r => r.json()).then(d => {
     const hb = document.getElementById('hb-readout');
     if (hb) hb.textContent = (c.heartbeat_enabled === false ? 'off' : 'running')
       + ' · quiet ' + (c.quiet_hours_start || '22:00') + '–' + (c.quiet_hours_end || '09:00');
-    if (rsSub && c.ptt_key) { rsSub.textContent = `hold [${c.ptt_key}] to talk`; rsSubDefault = rsSub.textContent; }
+    if (rsSub && c.ptt_key) { rsSub.textContent = `Hold ${c.ptt_key} to talk, or type below.`; rsSubDefault = rsSub.textContent; }
   }).catch(() => {});
   // Per-task cadence now replaces the old single global interval (see
   // voice/heartbeat.py _SCHEDULE) -- this call also re-syncs the busy/
@@ -2684,6 +1536,7 @@ vfetch('/cmd/usage').then(r => r.json()).then(d => {
   // reload/restart (see loadHeartbeatStatus).
   loadHeartbeatStatus().catch(() => {});
   loadNotices();
+  loadNextUp();
   const ma = document.getElementById('feed-markall');
   if (ma) ma.onclick = () => {
     vfetch('/cmd/notices/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2697,28 +1550,20 @@ vfetch('/cmd/usage').then(r => r.json()).then(d => {
       body: JSON.stringify({ all: true, delete: true }) })
       .then(() => { loadNotices(); updateNoticeBadge(); }).catch(() => {});
   };
-  // Esc closes the modules overlay
-  document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return;
-    const p = document.getElementById('side-panel');
-    if (p && p.classList.contains('open')) {
-      p.classList.remove('open');
-      const edge = document.getElementById('panel-edge');
-      if (edge) edge.classList.remove('hidden');
-    }
-  });
 })();
 
 // ── HUD clock ──────────────────────────────────────────────────────────────
 (function initClock() {
   const timeEl = document.getElementById('clock-time');
   const dateEl = document.getElementById('clock-date');
-  const DAYS   = ['SUN','MON','TUE','WED','THU','FRI','SAT'];
-  const MONTHS = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+  const DAYS   = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   function tick() {
     const n = new Date();
     timeEl.textContent = n.getHours().toString().padStart(2,'0') + ':' + n.getMinutes().toString().padStart(2,'0');
     dateEl.textContent = DAYS[n.getDay()] + ' ' + n.getDate() + ' ' + MONTHS[n.getMonth()];
+    const h = n.getHours(), g = document.getElementById('greet');
+    if (g) g.textContent = h < 5 ? 'Still up.' : h < 12 ? 'Good morning.' : h < 18 ? 'Good afternoon.' : 'Good evening.';
   }
   tick();
   setInterval(tick, 1000);

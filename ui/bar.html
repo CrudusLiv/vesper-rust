@@ -4,47 +4,45 @@
 <meta charset="utf-8">
 <title>Vesper</title>
 <style>
-  @font-face {
-    font-family: 'IBM Plex Sans'; font-weight: 400;
-    src: url('/static/fonts/IBMPlexSans-Regular.woff2') format('woff2');
-  }
-  @font-face {
-    font-family: 'IBM Plex Mono'; font-weight: 400;
-    src: url('/static/fonts/IBMPlexMono-Regular.woff2') format('woff2');
-  }
+  @font-face { font-family: 'Instrument Sans'; font-weight: 400 700;
+    src: url('/static/fonts/InstrumentSans-Variable.woff2') format('woff2'); }
+  @font-face { font-family: 'JetBrains Mono'; font-weight: 400 600;
+    src: url('/static/fonts/JetBrainsMono-Variable.woff2') format('woff2'); }
   html, body { margin: 0; height: 100%; overflow: hidden; }
   body {
-    background: #100e16; color: #e8e4f0;
-    font: 15px/1.5 'IBM Plex Sans', 'Segoe UI', sans-serif;
+    background: #1b1d2e; color: #efeef8;
+    font: 15px/1.5 'Instrument Sans', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
     display: flex; flex-direction: column;
-    border: 1px solid rgba(160,130,230,0.35); border-radius: 8px; box-sizing: border-box;
+    border: 1px solid rgba(200,200,255,0.19); border-radius: 8px; box-sizing: border-box;
   }
   #row { display: flex; align-items: center; gap: 12px; padding: 0 16px; height: 56px; flex: none; }
   #dot {
     width: 10px; height: 10px; border-radius: 50%; flex: none;
-    background: #8f6fe0; box-shadow: 0 0 8px 2px rgba(143,111,224,.6);
+    background: #dce8ff; box-shadow: 0 0 8px 2px rgba(220,232,255,.5);
   }
-  body[data-state="thinking"] #dot { background: #c2a878; animation: pulse 1.2s ease-in-out infinite; }
-  body[data-state="speaking"] #dot { animation: pulse .6s ease-in-out infinite; }
+  body[data-state="listening"] #dot { background: #c8e64c; box-shadow: 0 0 8px 2px rgba(200,230,76,.5); }
+  body[data-state="thinking"] #dot { background: #ff5a2e; box-shadow: 0 0 8px 2px rgba(255,90,46,.5); animation: pulse 1.2s ease-in-out infinite; }
+  body[data-state="speaking"] #dot { background: #b84fff; box-shadow: 0 0 8px 2px rgba(184,79,255,.5); animation: pulse .6s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
   #q {
     flex: 1; background: none; border: 0; outline: 0; color: inherit;
     font: inherit; font-size: 18px;
   }
-  #q::placeholder { color: #6e6880; }
-  #hint { font: 11px 'IBM Plex Mono', monospace; color: #6e6880; flex: none; }
+  #q::placeholder { color: #8d8baa; }
+  #hint { font: 11px 'JetBrains Mono', Consolas, monospace; color: #8d8baa; flex: none; }
   #out {
     flex: 1; overflow-y: auto; padding: 0 16px 14px 38px; white-space: pre-wrap;
-    border-top: 1px solid rgba(160,130,230,0.15); display: none;
+    border-top: 1px solid rgba(200,200,255,0.09); display: none;
   }
   body.has-out #out { display: block; padding-top: 12px; }
   .confirm { margin-top: 10px; display: flex; gap: 8px; align-items: center; }
   .confirm button {
     font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 6px; cursor: pointer;
-    border: 1px solid rgba(160,130,230,0.4); background: #1c1826; color: inherit;
+    border: 1px solid rgba(200,200,255,0.19); background: #25283f; color: inherit; font-weight: 600;
   }
-  .confirm button:focus-visible { outline: 2px solid #b9a6ff; }
-  .muted { color: #8d8799; }
+  .confirm button:focus-visible { outline: 2px solid #f4bc6b; }
+  .confirm button:first-child { background: #f4bc6b; color: #2b1a04; border-color: transparent; }
+  .muted { color: #8d8baa; }
 </style>
 </head>
 <body data-state="idle">
