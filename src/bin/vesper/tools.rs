@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::finance::{self, Stamp};
-use crate::{files, google, hands, modes, overlay, pc, safety, screenmem, search, tidy, vault};
+use crate::{
+    clipboard, files, google, hands, modes, overlay, pc, safety, screenmem, search, tidy, vault,
+};
 
 const NO_VAULT_MEMORY: &str = "No vault configured — set vault_path in settings to enable memory.";
 const NO_VAULT_NOTES: &str = "No vault configured — set vault_path in settings to enable notes.";
@@ -191,6 +193,16 @@ const SPECS: &[Spec] = &[
         name: "search_screen_memory",
         description: "Search the text of what was on the user's screen earlier today or in recent days (only works if they switched screen memory on). Use for 'what was that error / page / number I saw?'. Returns when, which app and a snippet.",
         args: &[("query", "string", true), ("limit", "integer", false)],
+    },
+    Spec {
+        name: "clipboard_history",
+        description: "The last things the user copied, newest first and numbered (only if they switched clipboard history on). Use for 'what did I copy earlier?'.",
+        args: &[("limit", "integer", false)],
+    },
+    Spec {
+        name: "restore_clipboard",
+        description: "Put one of the numbered entries from clipboard_history back on the clipboard so the user can paste it. 1 is the newest.",
+        args: &[("number", "integer", true)],
     },
     Spec {
         name: "clear_screen_memory",
@@ -548,6 +560,10 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<Str
             text(args, "query"),
             number(args, "limit").map_or(5, |n| n.clamp(1.0, 20.0) as usize),
         ),
+        "clipboard_history" => {
+            clipboard::history(number(args, "limit").map_or(10, |n| n.clamp(1.0, 25.0) as usize))
+        }
+        "restore_clipboard" => clipboard::restore(number(args, "number").unwrap_or(1.0) as usize),
         "clear_screen_memory" => {
             approve(name, args)?;
             screenmem::clear()

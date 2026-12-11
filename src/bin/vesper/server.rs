@@ -632,6 +632,7 @@ const SETTINGS_ALLOWED: &[&str] = &[
     "screen_memory",
     "screen_memory_minutes",
     "screen_memory_days",
+    "clipboard_history",
     "auto_update",
     "ui_render_mode",
     "ui_face_mode",

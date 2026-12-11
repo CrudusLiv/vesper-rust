@@ -6,6 +6,7 @@ mod bar;
 mod brain;
 mod capsule;
 mod chatterbox;
+mod clipboard;
 mod clock;
 mod config;
 mod context;
@@ -338,6 +339,7 @@ impl App {
         let timer_tx = heartbeat_tx.clone();
         let timer_ctx = cc.egui_ctx.clone();
         screenmem::spawn();
+        clipboard::spawn();
         timers::spawn(move |label| {
             let text = if label == "Timer" {
                 "Your timer's done.".to_string()

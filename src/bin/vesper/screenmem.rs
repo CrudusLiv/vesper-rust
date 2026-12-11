@@ -46,7 +46,7 @@ fn prune(conn: &Connection, before: i64) -> rusqlite::Result<usize> {
     )
 }
 
-fn ago(secs: i64) -> String {
+pub(crate) fn ago(secs: i64) -> String {
     match secs {
         s if s < 90 => "just now".into(),
         s if s < 5400 => format!("{} min ago", s / 60),

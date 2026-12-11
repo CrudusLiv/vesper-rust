@@ -2210,6 +2210,21 @@ function _renderScreenMemory(conf, container) {
   toggle.addEventListener('change', () => _saveSetting('screen_memory', toggle.checked, hint));
   _appendField(container, conf, { key: 'screen_memory_minutes', label: 'Look every (minutes)', type: 'number' });
   _appendField(container, conf, { key: 'screen_memory_days', label: 'Keep for (days)', type: 'number' });
+
+  // Clipboard history sits here too: both remember what you see or copy, both are opt-in.
+  const cbWrap = document.createElement('label');
+  cbWrap.style.cssText = 'display:flex; align-items:center; gap:8px; margin:10px 0; cursor:pointer;';
+  const cbToggle = document.createElement('input');
+  cbToggle.type = 'checkbox';
+  cbToggle.checked = conf.clipboard_history === true;
+  const cbText = document.createElement('span');
+  cbText.className = 'settings-field-label';
+  cbText.textContent = 'Remember what I copy (last 25, in memory only, so a restart forgets it)';
+  const cbHint = document.createElement('span');
+  cbHint.className = 'settings-save-hint';
+  cbWrap.append(cbToggle, cbText, cbHint);
+  container.appendChild(cbWrap);
+  cbToggle.addEventListener('change', () => _saveSetting('clipboard_history', cbToggle.checked, cbHint));
 }
 
 // Curated "Activity awareness" group appended to the Cfg tab: an enable toggle
