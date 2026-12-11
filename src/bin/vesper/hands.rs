@@ -448,6 +448,7 @@ pub fn click_control(
         return Err(format!("{:?} is disabled.", c.label));
     }
     check(&c.label)?;
+    show_work(c.bounds, &format!("clicking {}", c.label));
     let invoked = unsafe {
         el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
             .and_then(|p| p.Invoke())
@@ -474,6 +475,7 @@ pub fn click_control(
 // Sets a text field's value directly; falls back to typing into it.
 pub fn fill_control(target: &str, label: &str, text: &str) -> Result<String, String> {
     let (win, el, c) = find_control(target, label)?;
+    show_work(c.bounds, &format!("filling {}", c.label));
     let set = unsafe {
         el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
             .and_then(|p| p.SetValue(&BSTR::from(text)))
@@ -494,19 +496,49 @@ pub fn type_text(target: &str, label: &str, text: &str) -> Result<String, String
     let win = if label.trim().is_empty() {
         resolve_for_input(target)?
     } else {
-        let (win, el, _) = find_control(target, label)?;
+        let (win, el, c) = find_control(target, label)?;
+        show_work(c.bounds, &format!("typing in {}", c.label));
         focus(&win)?;
         unsafe {
             let _ = el.SetFocus();
         }
         win
     };
+    if label.trim().is_empty() {
+        show_work(win.rect, "typing here");
+    }
     focus(&win)?;
     type_unicode(text);
     Ok(format!(
         "typed {} characters into {}",
         text.chars().count(),
         win.exe
+    ))
+}
+
+// Rings what she's about to work on and lets the eye land there before it happens.
+fn show_work(bounds: [i32; 4], note: &str) {
+    crate::overlay::ring(bounds, note, 1600);
+    std::thread::sleep(Duration::from_millis(350));
+}
+
+// Points at some text or a labelled control in a window, for the user (changes nothing).
+pub fn highlight(target: &str, query: &str, note: &str, seconds: u64) -> Result<String, String> {
+    let win = resolve(target)?;
+    let hits = find_text(&win, query)?;
+    let Some(hit) = hits.first() else {
+        return Ok(format!("{query:?} isn't visible in {}.", win.exe));
+    };
+    let note = if note.trim().is_empty() {
+        &hit.text
+    } else {
+        note
+    };
+    crate::overlay::ring(hit.bounds, note, seconds.clamp(1, 30) * 1000);
+    Ok(format!(
+        "pointing at {:?} at {}",
+        hit.text,
+        bounds_text(hit.bounds)
     ))
 }
 

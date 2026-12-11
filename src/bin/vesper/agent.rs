@@ -23,7 +23,9 @@ tools that change their records will ask them first. Then reply with SAY: follow
 spoken sentence saying what you did or offering it, e.g. \"SAY: Your essay's due at midnight, want \
 me to open it?\". Only text after SAY: is spoken; anything else is thrown away, so never use SAY: to \
 explain why you're staying quiet. Never repeat anything under 'Already said today', and don't \
-comment on what they're doing just to comment.";
+comment on what they're doing just to comment. You can see their screen on demand: front_window and \
+read_window say what they're looking at, find_on_screen locates text, and highlight points at it on \
+their screen. Only look when it helps with the reason you were woken; never to browse.";
 // Only a final message starting with this is spoken; everything else is silence.
 const SAY: &str = "SAY:";
 // Windows that say nothing about what the user is doing.
@@ -44,6 +46,19 @@ const SHELL_TITLES: &[&str] = &[
     "Start",
     "Search",
 ];
+
+// A window title that says something broke: a crash or hang dialog, or one that is just "Error".
+fn error_title(title: &str) -> bool {
+    const PHRASES: &[&str] = &[
+        "not responding",
+        "stopped working",
+        "has crashed",
+        "unhandled exception",
+        "fatal error",
+    ];
+    let t = title.trim().to_lowercase();
+    PHRASES.iter().any(|p| t.contains(p)) || t == "error" || t.starts_with("error:")
+}
 
 fn ignored(exe: &str, title: Option<&str>) -> bool {
     IGNORED.contains(&exe) || (exe == "explorer.exe" && SHELL_TITLES.contains(&title.unwrap_or("")))
@@ -81,7 +96,8 @@ impl Moments {
                     self.app_since = Some(now);
                     self.long_told = false;
                 }
-                return None;
+                let t = title.as_deref().filter(|t| error_title(t))?;
+                format!("an error window came up in {exe}: {t}")
             }
             Event::IdleStart => {
                 self.app_since = None;
@@ -470,6 +486,37 @@ mod tests {
             exe: Some(exe.into()),
             title: Some("t".into()),
         }
+    }
+
+    #[test]
+    fn a_crash_or_error_window_is_a_moment_once_per_cooldown() {
+        let mut g = Moments::default();
+        let t0 = Instant::now();
+        let (cool, away) = (Duration::from_secs(600), Duration::from_secs(900));
+        let titled = |t: &str| Event::Focus {
+            exe: Some("code.exe".into()),
+            title: Some(t.into()),
+        };
+        assert!(
+            g.moment(&titled("main.rs - Visual Studio Code"), t0, cool, away)
+                .is_none()
+        );
+        let reason = g
+            .moment(
+                &titled("Visual Studio Code (Not Responding)"),
+                t0,
+                cool,
+                away,
+            )
+            .unwrap();
+        assert!(reason.contains("Not Responding"), "{reason}");
+        // Inside the cooldown a second one is not another look.
+        let soon = t0 + Duration::from_secs(30);
+        assert!(g.moment(&titled("Error"), soon, cool, away).is_none());
+        for t in ["Error", "app.exe has stopped working", "Error: disk full"] {
+            assert!(error_title(t), "{t}");
+        }
+        assert!(!error_title("Error handling in Rust - Google Chrome"));
     }
 
     #[test]

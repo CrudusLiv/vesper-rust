@@ -10,8 +10,17 @@ use std::time::Instant;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 use serde_json::Value;
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
 use crate::{config, keys};
+
+// cpal puts a thread with no COM mode into STA, where opening the mic can fail with
+// "Cannot change thread mode". Claim MTA first, like the speaker thread does.
+fn init_com() {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+}
 
 const WHISPER_RATE: u32 = 16_000;
 // Shorter presses are accidental taps, not speech.
@@ -38,6 +47,7 @@ pub fn spawn(model: PathBuf, wake: impl Fn() + Send + 'static) -> Receiver<Voice
             let _ = tx.send(event);
             wake();
         };
+        init_com();
         if let Err(e) = run(&model, &send) {
             send(VoiceEvent::Error(format!("voice stopped: {e}")));
         }
@@ -132,6 +142,7 @@ pub fn spawn_clap_detector(conf: &Value, on_clap: impl Fn() + Send + 'static) {
     let window = Duration::from_secs_f64(conf["clap_window_s"].as_f64().unwrap_or(0.8));
     let cooldown = Duration::from_millis(150);
     thread::spawn(move || {
+        init_com();
         let Some(mic) = cpal::default_host().default_input_device() else {
             return;
         };

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::finance::{self, Stamp};
-use crate::{files, google, hands, pc, safety, search, vault};
+use crate::{files, google, hands, overlay, pc, safety, search, vault};
 
 const NO_VAULT_MEMORY: &str = "No vault configured — set vault_path in settings to enable memory.";
 const NO_VAULT_NOTES: &str = "No vault configured — set vault_path in settings to enable notes.";
@@ -138,6 +138,31 @@ const SPECS: &[Spec] = &[
         name: "find_on_screen",
         description: "Where some text or a labelled control is in a window: its screen position. Falls back to reading the pixels, so it also works in images and canvases. target as for read_window.",
         args: &[("text", "string", true), ("target", "string", false)],
+    },
+    Spec {
+        name: "highlight",
+        description: "Point at some text or a labelled control in a window by drawing a ring and a note around it on the screen, so the user can see what you mean. Changes nothing. seconds defaults to 5.",
+        args: &[
+            ("text", "string", true),
+            ("target", "string", false),
+            ("note", "string", false),
+            ("seconds", "number", false),
+        ],
+    },
+    Spec {
+        name: "draw",
+        description: "Draw on the screen for a few seconds: kind 'ring' (x, y, w, h), 'arrow' (x, y to to_x, to_y), 'text' (a note at x, y) or 'clear'. Coordinates are screen pixels, as read_window and find_on_screen give them. Changes nothing.",
+        args: &[
+            ("kind", "string", true),
+            ("x", "number", false),
+            ("y", "number", false),
+            ("w", "number", false),
+            ("h", "number", false),
+            ("to_x", "number", false),
+            ("to_y", "number", false),
+            ("text", "string", false),
+            ("seconds", "number", false),
+        ],
     },
     Spec {
         name: "click_control",
@@ -319,6 +344,29 @@ fn text<'a>(args: &'a Value, key: &str) -> &'a str {
     args[key].as_str().unwrap_or("")
 }
 
+// The `draw` tool: one shape on the overlay, in screen pixels.
+fn draw(args: &Value) -> Result<String, String> {
+    let n = |key: &str| number(args, key).map(|v| v.round() as i32);
+    let need = |key: &str| n(key).ok_or_else(|| format!("missing argument: {key}"));
+    let ms = (number(args, "seconds").unwrap_or(5.0).clamp(1.0, 30.0) * 1000.0) as u64;
+    let shape = match text(args, "kind") {
+        "clear" => {
+            overlay::clear();
+            return Ok("cleared".into());
+        }
+        "ring" => overlay::Shape::Ring([need("x")?, need("y")?, need("w")?, need("h")?]),
+        "arrow" => overlay::Shape::Arrow((need("x")?, need("y")?), (need("to_x")?, need("to_y")?)),
+        "text" => overlay::Shape::Text((need("x")?, need("y")?), text(args, "text").to_string()),
+        other => {
+            return Err(format!(
+                "unknown kind {other:?}: ring, arrow, text or clear"
+            ));
+        }
+    };
+    overlay::show(vec![shape], ms);
+    Ok("drawn".into())
+}
+
 // What the ambient agent may do unasked: reading, opening things, drafts and reminders.
 pub const AGENT_SAFE: &[&str] = &[
     "search_vault",
@@ -333,6 +381,8 @@ pub const AGENT_SAFE: &[&str] = &[
     "read_window",
     "screenshot",
     "find_on_screen",
+    "highlight",
+    "draw",
     "focus_window",
     "upcoming_events",
     "upcoming_reminders",
@@ -455,6 +505,13 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<Str
         "read_window" => hands::read_report(text(args, "target")),
         "screenshot" => hands::screenshot(text(args, "target")).map(|(_, picture)| picture),
         "find_on_screen" => hands::find_report(text(args, "text"), text(args, "target")),
+        "highlight" => hands::highlight(
+            text(args, "target"),
+            text(args, "text"),
+            text(args, "note"),
+            number(args, "seconds").unwrap_or(5.0).max(1.0) as u64,
+        ),
+        "draw" => draw(args),
         "click_control" => {
             let (target, label) = (text(args, "target"), text(args, "label"));
             hands::click_control(target, label, |real| {

@@ -24,6 +24,7 @@ mod keys;
 mod kokoro;
 mod logfile;
 mod mcp;
+mod overlay;
 mod pc;
 mod reflect;
 mod safety;
@@ -114,6 +115,11 @@ struct App {
     // The same for the act-on-selected-text hotkey; its copied text comes back on `grabbed`.
     sel_presses: Option<(usize, Receiver<()>)>,
     sel_key: Option<String>,
+    // The show/hide hotkey's slot (it has no presses to read here) and the key it's bound to now,
+    // and the push-to-talk key the hook was last given.
+    toggle_slot: Option<usize>,
+    toggle_key: Option<String>,
+    ptt_key: Option<String>,
     grab_tx: Sender<Option<String>>,
     grabbed: Receiver<Option<String>>,
     unprompted: Vec<String>,
@@ -251,9 +257,9 @@ impl App {
         if let Err(e) = keys::start(conf["ptt_key"].as_str().unwrap_or("`")) {
             log.push((Who::System, format!("push-to-talk off: {e}")));
         }
-        let toggle = conf["ui_toggle_hotkey"].as_str().unwrap_or("numpad_add");
-        if let Some(w) = window {
-            let presses = keys::watch_named(&[toggle]);
+        // Registered unbound; sync_bar_keys binds it and follows rebinds from Settings.
+        let toggle_slot = window.map(|w| {
+            let (slot, presses) = keys::watch_combo(0, Vec::new());
             let ctx = cc.egui_ctx.clone();
             thread::spawn(move || {
                 for _ in presses {
@@ -265,7 +271,8 @@ impl App {
                     ctx.request_repaint();
                 }
             });
-        }
+            slot
+        });
         if let Some(speaker) = &speaker {
             let speaker = speaker.clone();
             voice::spawn_clap_detector(&conf, move || {
@@ -400,6 +407,9 @@ impl App {
             bar_key: None,
             sel_presses,
             sel_key: None,
+            toggle_slot,
+            toggle_key: None,
+            ptt_key: None,
             grab_tx,
             grabbed,
             unprompted: Vec::new(),
@@ -539,26 +549,43 @@ impl App {
         }
     }
 
-    // Settings can rebind the bar's hotkeys any time; the new keys work without a restart.
+    // Settings can rebind these hotkeys any time; the new keys work without a restart. (The page's
+    // own keys, dock and confirm, are read when it loads.)
     fn sync_bar_keys(&mut self) {
         let conf = config::load();
         let mut problems = Vec::new();
-        for (slot, setting, bound, label) in [
+        let ptt = conf["ptt_key"].as_str().unwrap_or("`").to_string();
+        if self.ptt_key.as_ref() != Some(&ptt) {
+            if let Err(e) = keys::set_ptt(&ptt) {
+                problems.push(e);
+            }
+            self.ptt_key = Some(ptt);
+        }
+        for (slot, setting, default, bound, label) in [
             (
                 self.bar_presses.as_ref().map(|p| p.0),
                 "quickbar_hotkey",
+                "",
                 &mut self.bar_key,
                 "quick bar",
             ),
             (
                 self.sel_presses.as_ref().map(|p| p.0),
                 "selection_hotkey",
+                "",
                 &mut self.sel_key,
                 "selected-text",
             ),
+            (
+                self.toggle_slot,
+                "ui_toggle_hotkey",
+                "numpad_add",
+                &mut self.toggle_key,
+                "show/hide",
+            ),
         ] {
             let Some(slot) = slot else { continue };
-            let key = conf[setting].as_str().unwrap_or("").to_string();
+            let key = conf[setting].as_str().unwrap_or(default).to_string();
             if bound.as_ref() == Some(&key) {
                 continue;
             }

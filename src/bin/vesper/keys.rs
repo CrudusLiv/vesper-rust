@@ -36,27 +36,6 @@ pub fn watch_combo(mods: u32, codes: Vec<u32>) -> (usize, Receiver<u32>) {
     (watchers.len() - 1, rx)
 }
 
-// One watcher per key name (plain or combo; empty or unknown names are skipped), reporting the
-// index of the name that was pressed.
-pub fn watch_named(names: &[&str]) -> Receiver<usize> {
-    let (tx, rx) = mpsc::channel();
-    for (i, name) in names.iter().enumerate() {
-        let Some((mods, code)) = combo(name) else {
-            continue;
-        };
-        let presses = watch_combo(mods, vec![code]).1;
-        let tx = tx.clone();
-        thread::spawn(move || {
-            for _ in presses {
-                if tx.send(i).is_err() {
-                    return;
-                }
-            }
-        });
-    }
-    rx
-}
-
 // No codes leaves the watcher registered but deaf (an unbound key).
 pub fn rebind(slot: usize, mods: u32, codes: Vec<u32>) {
     if let Some(watcher) = WATCHERS.lock().unwrap().get_mut(slot) {
@@ -231,10 +210,16 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
+// The hook reads the talk key on every press, so this rebinds it without a restart.
+pub fn set_ptt(name: &str) -> Result<(), String> {
+    let code = vk(name).ok_or_else(|| format!("unknown push-to-talk key {name:?}"))?;
+    PTT_VK.store(code, Ordering::Relaxed);
+    Ok(())
+}
+
 // Low-level hooks only fire while their thread pumps messages, so the hook gets its own thread.
 pub fn start(ptt_key: &str) -> Result<(), String> {
-    let code = vk(ptt_key).ok_or_else(|| format!("unknown push-to-talk key {ptt_key:?}"))?;
-    PTT_VK.store(code, Ordering::Relaxed);
+    set_ptt(ptt_key)?;
     thread::spawn(|| unsafe {
         let module = GetModuleHandleW(None).ok();
         let Ok(_hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), module.map(Into::into), 0)
