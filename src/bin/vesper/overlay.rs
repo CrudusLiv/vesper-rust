@@ -2,6 +2,7 @@
 // whole desktop with a ring around the control she's using, an arrow, a label. It has its own
 // thread and message loop, so any tool thread can draw, and it hides itself when nothing is left.
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -45,10 +46,26 @@ struct Item {
 }
 
 static ITEMS: Mutex<Vec<Item>> = Mutex::new(Vec::new());
+static LAYER: OnceLock<isize> = OnceLock::new();
+static HELD: AtomicBool = AtomicBool::new(false);
+// Labels can carry text from the screen or from a page, so they're capped and always say who
+// is speaking: a label must never pass for part of someone else's dialog.
+const MAX_LABEL: usize = 60;
+
+fn label(text: &str) -> String {
+    let shown: String = text.chars().take(MAX_LABEL).collect();
+    format!("  Vesper: {shown}  ")
+}
+
+// While an approval card is up nothing may draw over it (and what's up comes down).
+pub fn hold(held: bool) {
+    if HELD.swap(held, Ordering::Relaxed) != held && held {
+        clear();
+    }
+}
 
 // Starts the overlay thread on first use; None if the window couldn't be made.
 fn layer() -> Option<HWND> {
-    static LAYER: OnceLock<isize> = OnceLock::new();
     let h = *LAYER.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || run(tx));
@@ -65,6 +82,9 @@ fn wake(hwnd: HWND) {
 
 // Shows the shapes for `ms` milliseconds, alongside anything already up.
 pub fn show(shapes: Vec<Shape>, ms: u64) {
+    if HELD.load(Ordering::Relaxed) {
+        return;
+    }
     let Some(hwnd) = layer() else { return };
     let until = Instant::now() + Duration::from_millis(ms);
     if let Ok(mut items) = ITEMS.lock() {
@@ -96,8 +116,9 @@ pub fn clear() {
     if let Ok(mut items) = ITEMS.lock() {
         items.clear();
     }
-    if let Some(hwnd) = layer() {
-        wake(hwnd);
+    // No window yet means nothing is up to take down.
+    if let Some(&h) = LAYER.get().filter(|h| **h != 0) {
+        wake(HWND(h as *mut c_void));
     }
 }
 
@@ -279,7 +300,7 @@ unsafe fn draw(dc: HDC, shape: &Shape, ox: i32, oy: i32) {
                 }
             }
             Shape::Text(at, text) => {
-                let padded: Vec<u16> = format!("  {text}  ").encode_utf16().collect();
+                let padded: Vec<u16> = label(text).encode_utf16().collect();
                 let _ = TextOutW(dc, at.0 - ox, at.1 - oy, &padded);
             }
         }
@@ -311,6 +332,22 @@ mod tests {
         assert!(a.0 < 100 && b.0 < 100);
         assert_eq!(a.1, -b.1);
         assert_ne!(a.1, 0);
+    }
+
+    #[test]
+    fn labels_are_capped_and_say_who_drew_them() {
+        let shown = label(&"x".repeat(500));
+        assert!(shown.contains("Vesper: "));
+        assert_eq!(shown.chars().filter(|c| *c == 'x').count(), MAX_LABEL);
+        assert_eq!(label("hi"), "  Vesper: hi  ");
+    }
+
+    #[test]
+    fn nothing_is_drawn_while_held() {
+        hold(true);
+        show(vec![Shape::Ring([0, 0, 1, 1])], 1000);
+        assert!(ITEMS.lock().unwrap().is_empty());
+        hold(false);
     }
 
     #[test]

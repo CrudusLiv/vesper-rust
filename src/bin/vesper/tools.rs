@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::finance::{self, Stamp};
-use crate::{files, google, hands, overlay, pc, safety, search, vault};
+use crate::{files, google, hands, modes, overlay, pc, safety, search, tidy, vault};
 
 const NO_VAULT_MEMORY: &str = "No vault configured — set vault_path in settings to enable memory.";
 const NO_VAULT_NOTES: &str = "No vault configured — set vault_path in settings to enable notes.";
@@ -186,6 +186,26 @@ const SPECS: &[Spec] = &[
             ("label", "string", false),
             ("target", "string", false),
         ],
+    },
+    Spec {
+        name: "list_modes",
+        description: "The named routines the user can start, like 'work' or 'wind down'.",
+        args: &[],
+    },
+    Spec {
+        name: "run_mode",
+        description: "Start a named routine such as 'work mode' or 'wind down': opens its apps and sets volume or brightness. Modes come from config.json; use list_modes first if unsure. Say briefly what it did.",
+        args: &[("name", "string", true)],
+    },
+    Spec {
+        name: "plan_downloads_tidy",
+        description: "Preview how loose files in the Downloads folder would be sorted into Images, Documents, Installers, Archives, Video and Audio folders. Moves nothing.",
+        args: &[],
+    },
+    Spec {
+        name: "tidy_downloads",
+        description: "Sort loose files in the Downloads folder into folders by type (see plan_downloads_tidy). Asks the user first, shows the plan, never overwrites.",
+        args: &[],
     },
     Spec {
         name: "focus_window",
@@ -383,6 +403,8 @@ pub const AGENT_SAFE: &[&str] = &[
     "find_on_screen",
     "highlight",
     "draw",
+    "list_modes",
+    "plan_downloads_tidy",
     "focus_window",
     "upcoming_events",
     "upcoming_reminders",
@@ -512,6 +534,24 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<Str
             number(args, "seconds").unwrap_or(5.0).max(1.0) as u64,
         ),
         "draw" => draw(args),
+        "list_modes" => Ok(modes::list(&ctx.conf)),
+        "run_mode" => modes::run(&ctx.conf, text(args, "name")),
+        "plan_downloads_tidy" => {
+            let dir = tidy::downloads_dir();
+            Ok(tidy::report(
+                &dir,
+                &tidy::plan(&dir, std::time::SystemTime::now()),
+            ))
+        }
+        "tidy_downloads" => {
+            let dir = tidy::downloads_dir();
+            let moves = tidy::plan(&dir, std::time::SystemTime::now());
+            if moves.is_empty() {
+                return Ok(tidy::report(&dir, &moves));
+            }
+            approve(name, &json!({"plan": tidy::report(&dir, &moves)}))?;
+            tidy::apply(&dir, &moves)
+        }
         "click_control" => {
             let (target, label) = (text(args, "target"), text(args, "label"));
             hands::click_control(target, label, |real| {

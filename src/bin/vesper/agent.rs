@@ -96,8 +96,10 @@ impl Moments {
                     self.app_since = Some(now);
                     self.long_told = false;
                 }
-                let t = title.as_deref().filter(|t| error_title(t))?;
-                format!("an error window came up in {exe}: {t}")
+                // Titles can be set by any web page, so the title never goes into the prompt;
+                // the look can read the window itself if it needs the details.
+                title.as_deref().filter(|t| error_title(t))?;
+                format!("an error or not-responding window came up in {exe}")
             }
             Event::IdleStart => {
                 self.app_since = None;
@@ -509,7 +511,9 @@ mod tests {
                 away,
             )
             .unwrap();
-        assert!(reason.contains("Not Responding"), "{reason}");
+        assert!(reason.contains("code.exe"), "{reason}");
+        // The raw title is attacker-controlled text and stays out of the prompt.
+        assert!(!reason.contains("Not Responding"), "{reason}");
         // Inside the cooldown a second one is not another look.
         let soon = t0 + Duration::from_secs(30);
         assert!(g.moment(&titled("Error"), soon, cool, away).is_none());

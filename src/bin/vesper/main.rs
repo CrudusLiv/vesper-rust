@@ -24,6 +24,7 @@ mod keys;
 mod kokoro;
 mod logfile;
 mod mcp;
+mod modes;
 mod overlay;
 mod pc;
 mod reflect;
@@ -32,6 +33,7 @@ mod search;
 mod sense;
 mod server;
 mod speak;
+mod tidy;
 mod timers;
 mod toast;
 mod tools;
@@ -867,6 +869,7 @@ impl eframe::App for App {
         }
 
         self.sync_bar_keys();
+        overlay::hold(!self.pending.is_empty());
         let bar_pressed = self
             .bar_presses
             .as_ref()
