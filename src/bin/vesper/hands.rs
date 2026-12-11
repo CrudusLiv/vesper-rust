@@ -455,7 +455,18 @@ pub fn click_control(
     };
     if !invoked {
         focus(&win)?;
-        click_at(c.bounds[0] + c.bounds[2] / 2, c.bounds[1] + c.bounds[3] / 2);
+        // Approval and the window switch take time: click where the control is now, and only if
+        // it is still the one that was approved.
+        let (name, r) = unsafe {
+            (
+                el.CurrentName().map(|n| n.to_string()).unwrap_or_default(),
+                el.CurrentBoundingRectangle().unwrap_or_default(),
+            )
+        };
+        if name.trim().chars().take(120).collect::<String>() != c.label {
+            return Err(format!("{:?} changed before it was pressed.", c.label));
+        }
+        click_at((r.left + r.right) / 2, (r.top + r.bottom) / 2);
     }
     Ok(format!("pressed {:?} in {}", c.label, win.exe))
 }
