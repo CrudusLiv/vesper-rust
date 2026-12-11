@@ -40,7 +40,7 @@ process, no Python runtime for the core, ~13k lines across 34 modules, with 80+ 
 | **Quick bar** | `Ctrl+Alt+Space` (rebind in Settings → Keybinds) opens a Spotlight-style box: type a request, read the reply, Esc to close |
 | **Notifications** | While the window is hidden, briefings, nudges and timers also land as Windows toasts; proactive speech is held while a full-screen app, game or presentation is up |
 | **Selected text** | `Ctrl+Alt+E` (rebindable) sends whatever you've selected in any app to the quick bar: say "translate to Malay" or "make this shorter", then **Replace selection** pastes the answer over it |
-| **Hotkeys** | Push-to-talk, show/hide, screen-read capture/ask/copy/dismiss, all rebindable in Settings |
+| **Hotkeys** | Push-to-talk, show/hide, quick bar, all rebindable in Settings |
 
 ## Architecture
 

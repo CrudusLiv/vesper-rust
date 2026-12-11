@@ -15,13 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PWSTR;
 
 const IDLE_THRESHOLD_MS: u32 = 120_000;
-const SKIP_EXES: &[&str] = &[
-    "1password.exe",
-    "bitwarden.exe",
-    "keepass.exe",
-    "keepassxc.exe",
-];
-// Chrome Incognito doesn't mark its title; add chrome.exe to SKIP_EXES if that matters.
+// Chrome Incognito doesn't mark its title; add chrome.exe to safety::PASSWORD_MANAGERS if that matters.
 const PRIVATE_MARKERS: &[&str] = &["inprivate", "private browsing"];
 
 #[derive(Debug, PartialEq, Clone)]
@@ -86,7 +80,7 @@ impl Tracker {
 
 fn redact(exe: Option<&str>, title: String) -> Option<String> {
     // Unknown exe means we couldn't open the process (often elevated), so the skip list can't apply.
-    let skipped = exe.is_none_or(|e| SKIP_EXES.contains(&e));
+    let skipped = exe.is_none_or(|e| crate::safety::PASSWORD_MANAGERS.contains(&e));
     let lower = title.to_lowercase();
     if skipped || PRIVATE_MARKERS.iter().any(|m| lower.contains(m)) {
         None
@@ -110,7 +104,7 @@ fn foreground() -> Option<(Option<String>, String)> {
     }
 }
 
-fn exe_name(pid: u32) -> Option<String> {
+pub(crate) fn exe_name(pid: u32) -> Option<String> {
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 1024];

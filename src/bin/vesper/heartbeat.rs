@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::net::{SocketAddr, TcpStream};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,8 +22,6 @@ const POLL: Duration = Duration::from_secs(60);
 const NOTICES_MAX_BYTES: u64 = 256 * 1024;
 const NOTICES_KEEP_LINES: usize = 500;
 const NUDGE_LATE_MINUTES: f64 = 10.0;
-// Python Vesper's UI port; while it answers, Python owns the heartbeat.
-const PYTHON_VESPER_UI: &str = "127.0.0.1:7070";
 
 // While a silence_when_running app (a game) is open, proactive speech is held.
 pub static BUSY: AtomicBool = AtomicBool::new(false);
@@ -34,7 +31,10 @@ pub static LAST_RUN: Mutex<std::collections::BTreeMap<&'static str, i64>> =
     Mutex::new(std::collections::BTreeMap::new());
 
 pub enum Out {
+    // Unprompted speech: goes through gate::Gate, which may hold it.
     Speak(String),
+    // Something the user asked for (a timer): spoken without the gate.
+    Alert(String),
     Notice(String),
     // Something worth maybe mentioning; the ambient agent decides whether to say it now.
     Fact(String),
@@ -105,10 +105,6 @@ fn data_dir() -> PathBuf {
     crate::data_dir()
 }
 
-fn python_dir() -> PathBuf {
-    PathBuf::from(crate::PYTHON_VESPER)
-}
-
 fn load_state() -> Value {
     std::fs::read_to_string(data_dir().join("heartbeat_state.json"))
         .ok()
@@ -122,12 +118,6 @@ fn enabled(conf: &Value, key: &str, default: bool) -> bool {
 
 fn conf_str<'a>(conf: &'a Value, key: &str, default: &'a str) -> &'a str {
     conf[key].as_str().unwrap_or(default)
-}
-
-fn python_vesper_running() -> bool {
-    PYTHON_VESPER_UI
-        .parse::<SocketAddr>()
-        .is_ok_and(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok())
 }
 
 pub fn is_quiet(conf: &Value, minute: i64) -> bool {
@@ -544,9 +534,7 @@ impl Heartbeat {
     }
 
     fn speak(&self, text: &str) {
-        if !BUSY.load(Ordering::Relaxed) {
-            (self.out)(Out::Speak(text.to_string()));
-        }
+        (self.out)(Out::Speak(text.to_string()));
     }
 
     fn post(&self, text: &str, level: &str) {
@@ -580,10 +568,10 @@ impl Heartbeat {
         let clock = Local::now();
         let gap = self.last_poll.map_or(0, |last| clock.utc - last);
         self.last_poll = Some(clock.utc);
-        if python_vesper_running() || config::paused() {
+        if config::paused() {
             return;
         }
-        // Python may have run checks since our last poll; never write back a stale copy.
+        // Re-read in case the file changed since our last poll; never write back a stale copy.
         self.state = load_state();
         let conf = config::load();
         self.check_activity(&conf);
@@ -782,11 +770,8 @@ impl Heartbeat {
         }
         self.last_on_ac = Some(on_ac);
         self.state["power_fired"] = clock.stamp(clock.utc).into();
-        self.hand_over(
-            &power_line(on_ac, percent, clock.utc as usize),
-            "INFO",
-            true,
-        );
+        // Said directly: the agent has nothing to add to a plug or unplug.
+        self.say_and_post(&power_line(on_ac, percent, clock.utc as usize), "INFO");
         self.save();
     }
 
@@ -1412,7 +1397,7 @@ impl Heartbeat {
                     .filter_map(|r| r.as_str().map(PathBuf::from))
                     .collect()
             })
-            .unwrap_or_else(|| vec![python_dir(), PathBuf::from("D:/GitHub/vesper-rust")]);
+            .unwrap_or_else(|| vec![PathBuf::from("D:/GitHub/vesper-rust")]);
         let commits: usize = repos.iter().map(|repo| commits_since(repo, &since)).sum();
         let todos = config::vault_dir(conf)
             .map(|v| open_todos(&v))
@@ -1675,11 +1660,7 @@ mod tests {
         );
         assert!(google::events(1, 5, 0).is_ok(), "calendar");
         assert!(google::due_reminders().is_ok(), "reminders");
-        println!(
-            "python vesper running: {}, unread notices: {}",
-            python_vesper_running(),
-            count_unread()
-        );
+        println!("unread notices: {}", count_unread());
     }
 
     #[test]

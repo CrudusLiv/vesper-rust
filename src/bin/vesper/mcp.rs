@@ -66,7 +66,14 @@ pub fn handle(line: &str, call: &dyn Fn(&str, &Value) -> Result<String, String>)
                     Ok(text) => (text, false),
                     Err(text) => (text, true),
                 };
-            json!({"content": [{"type": "text", "text": text}], "isError": is_error})
+            // A screenshot comes back as a PNG data URL; the brain gets it as an image block.
+            let content = match text.strip_prefix("data:image/png;base64,") {
+                Some(data) if !is_error => {
+                    json!({"type": "image", "data": data, "mimeType": "image/png"})
+                }
+                _ => json!({"type": "text", "text": text}),
+            };
+            json!({"content": [content], "isError": is_error})
         }
         "ping" => json!({}),
         _ => {

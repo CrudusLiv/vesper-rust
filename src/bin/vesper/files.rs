@@ -197,7 +197,7 @@ fn walk(roots: &[PathBuf], deny: &[String], visit: &mut dyn FnMut(&Path, &str) -
             for entry in entries.flatten() {
                 let path = entry.path();
                 let rel = path.strip_prefix(root).unwrap_or(&path);
-                if denied(rel, deny) {
+                if denied(rel, deny) || crate::safety::is_secret(&path) {
                     continue;
                 }
                 let hidden = entry.file_name().to_string_lossy().starts_with('.');

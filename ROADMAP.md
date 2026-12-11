@@ -15,8 +15,8 @@ Ticked items are done.
 
 - [x] **Do Not Disturb awareness**: full-screen apps, games, presentations and Windows quiet time hold proactive speech (setting `dnd_fullscreen`). Windows 11 Focus sessions aren't detectable this way yet
 - [ ] **Modes and routines**: "work mode" / "wind down" open apps, set DND, brief
-- [ ] **Screen memory**: periodic OCR (Windows.Media.Ocr) into the existing memory search, opt-in
-- [ ] **Browser awareness**: current tab URL/title for "summarise this page"
+- [ ] **Screen memory**: periodic OCR into the existing memory search, opt-in (`hands::find_text`/OCR now exists; needs the indexing job and the opt-in setting)
+- [x] **Browser awareness**: `front_window` returns the app, title and a browser's address (address read untested against a live browser)
 - [ ] **Downloads tidying**: move/rename new downloads after approval
 
 ## Tier 3: bigger pieces
@@ -38,7 +38,7 @@ Ticked items are done.
 
 - [x] **Ambient agent speaking its "nothing" replies** ("Nothing right now.", "(no output — nothing urgent)"): only an explicit `SAY:` line is spoken now; anything else is silence
 - [x] **Combo keybinds silently became one letter** (`ctrl+shift+v` bound plain `C`): all hotkeys except push-to-talk now accept combos, and the most specific binding wins
-- [ ] **Agent noise**: it looks on every Discord/Spotify switch (most of its looks) and on battery notices the heartbeat already announced; trim its triggers to things worth a look
-- [ ] **One voice**: heartbeat, agent, timers and chat replies all feed speech independently; route proactive speech through one gate (quiet hours, DND, cooldown, no repeats)
-- [ ] **Python-era leftovers**: ~90 references; e.g. if the old Python Vesper's port answers, the heartbeat goes completely silent
+- [x] **Agent noise**: app switches no longer start a look (they only restart the long-focus stretch), and plug/unplug lines are spoken directly instead of going to the agent. Moments left: back from away, long focus, new download, meeting soon, heartbeat facts
+- [x] **One voice**: heartbeat and agent speech goes through `gate.rs` (paused, quiet hours, DND, no repeats; held lines stay in the notices feed). Timers bypass it. A minimum gap between lines isn't built; add it to `Gate::admit` if lines still pile up
+- [x] **Python-era leftovers (runtime)**: the heartbeat no longer goes silent when Python's port answers, and reflection no longer reads Python's status file. Left: `adopt_python_data` (a one-time copy that does nothing without the folder) and comments that mention Python
 - [ ] **Live keybinds**: only the quick bar rebinds without a restart; the rest need one

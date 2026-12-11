@@ -444,12 +444,7 @@ pub fn run(conf: &Value) -> Result<(), String> {
     }
     let today = clock.today();
     let yesterday = add_days(&today, -1).ok_or("bad date")?;
-    // While Python's vesper-reflect task still runs, never redo a day it already did.
-    let python = PathBuf::from(crate::PYTHON_VESPER).join(".claude/data/state/reflect_status.json");
-    let last = [read_last(&status_path()), read_last(&python)]
-        .into_iter()
-        .flatten()
-        .max();
+    let last = read_last(&status_path());
     let days = pending_days(last.as_deref(), &yesterday);
     if days.is_empty() {
         return Ok(());

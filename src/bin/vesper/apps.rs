@@ -145,8 +145,19 @@ fn extract(exe: &Path) -> Option<Vec<u8>> {
                 px[3] = 255;
             }
         }
-        crate::screen::rgba_png(size, size, &pixels).ok()
+        rgba_png(size, size, &pixels).ok()
     }
+}
+
+pub(crate) fn rgba_png(w: u32, h: u32, pixels: &[u8]) -> Result<Vec<u8>, String> {
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, w, h);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(pixels).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())?;
+    Ok(png)
 }
 
 unsafe fn icon_pixels(icon: HICON) -> Option<(u32, Vec<u8>)> {

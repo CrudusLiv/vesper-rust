@@ -2,7 +2,6 @@
 // decides whether to do anything. Safe tools run on their own; the rest ask through the card.
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -54,7 +53,7 @@ const TICK: Duration = Duration::from_secs(60);
 const CALENDAR_EVERY: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
-struct Gate {
+struct Moments {
     app: Option<String>,
     // When the current unbroken stretch in `app` began, and whether it was already flagged.
     app_since: Option<Instant>,
@@ -62,7 +61,7 @@ struct Gate {
     last_look: Option<Instant>,
 }
 
-impl Gate {
+impl Moments {
     // Why this event is worth a look, if it is and the cooldown has passed.
     fn moment(
         &mut self,
@@ -72,20 +71,17 @@ impl Gate {
         min_away: Duration,
     ) -> Option<String> {
         let reason = match event {
+            // A switch only restarts the stretch: most are Discord or Spotify, not worth a look.
             Event::Focus {
                 exe: Some(exe),
                 title,
             } if !ignored(exe, title.as_deref()) => {
-                if self.app.as_deref() == Some(exe) {
-                    return None;
+                if self.app.as_deref() != Some(exe) {
+                    self.app = Some(exe.clone());
+                    self.app_since = Some(now);
+                    self.long_told = false;
                 }
-                self.app = Some(exe.clone());
-                self.app_since = Some(now);
-                self.long_told = false;
-                format!(
-                    "they switched to {exe} ({})",
-                    title.as_deref().unwrap_or("no title")
-                )
+                return None;
             }
             Event::IdleStart => {
                 self.app_since = None;
@@ -180,7 +176,7 @@ pub fn spawn(
     out: impl Fn(heartbeat::Out) + Send + 'static,
 ) {
     thread::spawn(move || {
-        let mut gate = Gate::default();
+        let mut moments = Moments::default();
         let mut said: Vec<(String, String)> = Vec::new();
         let mut announced = HashSet::new();
         let mut seen_downloads: HashSet<String> = downloads().into_iter().collect();
@@ -199,14 +195,14 @@ pub fn spawn(
             let cooldown = minutes("agent_cooldown_minutes", 10);
             let mut reasons: Vec<String> = Vec::new();
             match &event {
-                Some(event) => reasons.extend(gate.moment(
+                Some(event) => reasons.extend(moments.moment(
                     event,
                     now,
                     cooldown,
                     minutes("agent_away_minutes", 15),
                 )),
                 None => {
-                    reasons.extend(gate.long_focus(
+                    reasons.extend(moments.long_focus(
                         now,
                         minutes("agent_long_focus_minutes", 90),
                         cooldown,
@@ -238,9 +234,7 @@ pub fn spawn(
             }
             let clock = Local::now();
             if !conf["agent_enabled"].as_bool().unwrap_or(true)
-                || config::paused()
-                || heartbeat::BUSY.load(Ordering::Relaxed)
-                || heartbeat::is_quiet(&conf, clock.minutes_of_day())
+                || crate::gate::muted(&conf, clock.minutes_of_day()).is_some()
             {
                 continue;
             }
@@ -479,28 +473,22 @@ mod tests {
     }
 
     #[test]
-    fn gate_picks_app_switches_and_long_absences_with_a_cooldown() {
-        let mut g = Gate::default();
+    fn only_long_absences_are_moments_and_switches_just_restart_the_stretch() {
+        let mut g = Moments::default();
         let t0 = Instant::now();
         let (cool, away) = (Duration::from_secs(600), Duration::from_secs(900));
         let at = |s: u64| t0 + Duration::from_secs(s);
-        assert!(g.moment(&focus("code.exe"), t0, cool, away).is_some());
-        // Same app with a new title is not a new moment.
-        assert!(g.moment(&focus("code.exe"), at(700), cool, away).is_none());
-        // A real switch inside the cooldown is remembered but not looked at.
-        assert!(g.moment(&focus("chrome.exe"), at(60), cool, away).is_none());
-        assert!(
-            g.moment(&focus("chrome.exe"), at(700), cool, away)
-                .is_none()
-        );
-        assert!(
-            g.moment(&focus("discord.exe"), at(700), cool, away)
-                .is_some()
-        );
+        // No app switch is a moment, however long since the last look.
+        for (exe, s) in [("code.exe", 0), ("chrome.exe", 700), ("discord.exe", 1400)] {
+            assert!(g.moment(&focus(exe), at(s), cool, away).is_none(), "{exe}");
+        }
+        assert_eq!(g.app.as_deref(), Some("discord.exe"));
+        // Vesper's own window says nothing about what the user is doing.
         assert!(
             g.moment(&focus("vesper.exe"), at(2000), cool, away)
                 .is_none()
         );
+        assert_eq!(g.app.as_deref(), Some("discord.exe"));
         let short = Event::IdleEnd { idle_ms: 60_000 };
         assert!(g.moment(&short, at(2000), cool, away).is_none());
         let long = Event::IdleEnd {
@@ -513,12 +501,14 @@ mod tests {
             exe: Some("explorer.exe".into()),
             title: Some("Task Switching".into()),
         };
-        assert!(g.moment(&alt_tab, at(5000), cool, away).is_none());
+        g.moment(&alt_tab, at(5000), cool, away);
+        assert_eq!(g.app.as_deref(), Some("discord.exe"));
         let folder = Event::Focus {
             exe: Some("explorer.exe".into()),
             title: Some("Downloads".into()),
         };
-        assert!(g.moment(&folder, at(5000), cool, away).is_some());
+        g.moment(&folder, at(5000), cool, away);
+        assert_eq!(g.app.as_deref(), Some("explorer.exe"));
     }
 
     #[test]
@@ -548,7 +538,7 @@ mod tests {
 
     #[test]
     fn long_focus_is_flagged_once_per_stretch() {
-        let mut g = Gate::default();
+        let mut g = Moments::default();
         let t0 = Instant::now();
         let (cool, after) = (Duration::from_secs(600), Duration::from_secs(5400));
         let away = Duration::from_secs(900);

@@ -12,8 +12,10 @@ mod context;
 mod embed;
 mod files;
 mod finance;
+mod gate;
 mod github;
 mod google;
+mod hands;
 mod heartbeat;
 mod index;
 mod intake;
@@ -24,7 +26,7 @@ mod logfile;
 mod mcp;
 mod pc;
 mod reflect;
-mod screen;
+mod safety;
 mod search;
 mod sense;
 mod server;
@@ -104,7 +106,6 @@ enum Who {
 struct App {
     mcp: String,
     brain_restarts: u32,
-    screen_events: Receiver<screen::ScreenOut>,
     capsule: Option<capsule::Capsule>,
     bar: Option<bar::Bar>,
     // The quick bar's hotkey slot and presses, and the key name it's bound to now.
@@ -116,6 +117,7 @@ struct App {
     grab_tx: Sender<Option<String>>,
     grabbed: Receiver<Option<String>>,
     unprompted: Vec<String>,
+    gate: gate::Gate,
     facts: Sender<String>,
     queued: VecDeque<String>,
     tool_running: Option<String>,
@@ -271,16 +273,6 @@ impl App {
             });
         }
 
-        let (screen_tx, screen_events) = mpsc::channel();
-        let ctx = cc.egui_ctx.clone();
-        screen::spawn(&conf, move |out| {
-            if let (screen::ScreenOut::Answer(_), Some(w)) = (&out, window) {
-                w.reveal();
-            }
-            let _ = screen_tx.send(out);
-            ctx.request_repaint();
-        });
-
         let (sense_tx, sense_events) = mpsc::channel();
         let sense = thread::spawn(move || {
             sense::run(move |event| {
@@ -341,7 +333,7 @@ impl App {
             } else {
                 format!("Time's up: {label}.")
             };
-            let _ = timer_tx.send(heartbeat::Out::Speak(text));
+            let _ = timer_tx.send(heartbeat::Out::Alert(text));
             timer_ctx.request_repaint();
         });
         heartbeat::spawn(
@@ -411,6 +403,7 @@ impl App {
             grab_tx,
             grabbed,
             unprompted: Vec::new(),
+            gate: gate::Gate::default(),
             facts,
             queued: VecDeque::new(),
             tool_running: None,
@@ -430,7 +423,6 @@ impl App {
             heartbeat,
             mcp,
             brain_restarts: 0,
-            screen_events,
             conversation,
             approvals,
             unclear_answers: 0,
@@ -774,32 +766,32 @@ impl eframe::App for App {
             }
         }
 
-        let screen_events: Vec<screen::ScreenOut> = self.screen_events.try_iter().collect();
-        for event in screen_events {
-            match event {
-                screen::ScreenOut::Captured(n) => self.show(
-                    Who::System,
-                    format!("screen captured ({n}) — press the ask key"),
-                ),
-                screen::ScreenOut::Answer(text) => self.show(Who::Vesper, text),
-                screen::ScreenOut::Dismissed => {
-                    self.show(Who::System, "screen read cleared".into())
-                }
-                screen::ScreenOut::Error(e) => self.show(Who::System, e),
-            }
-        }
         let proactive: Vec<heartbeat::Out> = self.heartbeat.try_iter().collect();
         // With the window tucked away, what Vesper says or posts also waits in the notification centre.
         let toasts = self.window.is_some_and(|w| !w.is_visible())
             && config::load()["toasts_enabled"].as_bool().unwrap_or(true);
+        let (conf, clock) = (config::load(), clock::Local::now());
         for out in proactive {
-            if let (true, heartbeat::Out::Speak(text) | heartbeat::Out::Notice(text)) =
-                (toasts, &out)
+            // Held lines were already posted to the notices feed by whoever produced them.
+            if let heartbeat::Out::Speak(text) = &out
+                && self
+                    .gate
+                    .admit(text, &conf, clock.minutes_of_day(), &clock.today())
+                    .is_err()
+            {
+                continue;
+            }
+            if let (
+                true,
+                heartbeat::Out::Speak(text)
+                | heartbeat::Out::Alert(text)
+                | heartbeat::Out::Notice(text),
+            ) = (toasts, &out)
             {
                 toast::show("Vesper", &speak::strip_tags(text));
             }
             match out {
-                heartbeat::Out::Speak(text) => {
+                heartbeat::Out::Speak(text) | heartbeat::Out::Alert(text) => {
                     self.unprompted.push(text.clone());
                     self.say(Say::Text(text.clone()));
                     self.show(Who::Vesper, text);

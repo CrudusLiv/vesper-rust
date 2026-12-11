@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::finance::{self, Stamp};
-use crate::{files, google, pc, search, vault};
+use crate::{files, google, hands, pc, safety, search, vault};
 
 const NO_VAULT_MEMORY: &str = "No vault configured — set vault_path in settings to enable memory.";
 const NO_VAULT_NOTES: &str = "No vault configured — set vault_path in settings to enable notes.";
@@ -118,6 +118,49 @@ const SPECS: &[Spec] = &[
         name: "list_windows",
         description: "List titles of currently visible windows on the desktop.",
         args: &[],
+    },
+    Spec {
+        name: "front_window",
+        description: "Which app and window the user is in right now (never Vesper's own), plus the page address for a browser. Use to know what they mean by 'this'.",
+        args: &[],
+    },
+    Spec {
+        name: "read_window",
+        description: "List a window's buttons, fields, links and text as numbered controls with their screen positions. target: 'front' (default), 'app:<name>', 'window:<id>' or part of a title. Cheaper and sharper than a screenshot.",
+        args: &[("target", "string", false)],
+    },
+    Spec {
+        name: "screenshot",
+        description: "A picture of one window (not the whole screen), even if it is partly covered. target as for read_window. Use when read_window shows no controls or the layout matters.",
+        args: &[("target", "string", false)],
+    },
+    Spec {
+        name: "find_on_screen",
+        description: "Where some text or a labelled control is in a window: its screen position. Falls back to reading the pixels, so it also works in images and canvases. target as for read_window.",
+        args: &[("text", "string", true), ("target", "string", false)],
+    },
+    Spec {
+        name: "click_control",
+        description: "Press a button, link or tab in a window by its label (from read_window). Buttons that delete, pay, send or sign out always ask the user first.",
+        args: &[("label", "string", true), ("target", "string", false)],
+    },
+    Spec {
+        name: "fill_control",
+        description: "Put text into a field in a window, found by its label (from read_window). Replaces what was there.",
+        args: &[
+            ("label", "string", true),
+            ("text", "string", true),
+            ("target", "string", false),
+        ],
+    },
+    Spec {
+        name: "type_text",
+        description: "Type text into a window, at its focused field or into the field named by label. Takes over the keyboard for a moment.",
+        args: &[
+            ("text", "string", true),
+            ("label", "string", false),
+            ("target", "string", false),
+        ],
     },
     Spec {
         name: "focus_window",
@@ -286,6 +329,10 @@ pub const AGENT_SAFE: &[&str] = &[
     "set_volume",
     "launch_app",
     "list_windows",
+    "front_window",
+    "read_window",
+    "screenshot",
+    "find_on_screen",
     "focus_window",
     "upcoming_events",
     "upcoming_reminders",
@@ -404,6 +451,35 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<Str
         "set_volume" => pc::set_volume(number(args, "level").unwrap_or_default() as i64),
         "launch_app" => Ok(pc::launch_app(&ctx.conf, text(args, "name"))),
         "list_windows" => Ok(pc::list_windows()),
+        "front_window" => hands::front_report(),
+        "read_window" => hands::read_report(text(args, "target")),
+        "screenshot" => hands::screenshot(text(args, "target")).map(|(_, picture)| picture),
+        "find_on_screen" => hands::find_report(text(args, "text"), text(args, "target")),
+        "click_control" => {
+            let (target, label) = (text(args, "target"), text(args, "label"));
+            let real = hands::control_label(target, label)?;
+            if safety::risky_click(&real).is_some() {
+                approve(name, &json!({"press": real, "target": target}))?;
+            }
+            hands::click_control(target, label)
+        }
+        "fill_control" | "type_text" => {
+            // Enter submits whatever field has focus (a chat message, a search, a form), and
+            // fill_control falls back to typing, so both ask when the text has a newline.
+            if text(args, "text").contains('\u{0a}') {
+                approve(name, args)?;
+            }
+            let (t, l, s) = (
+                text(args, "target"),
+                text(args, "label"),
+                text(args, "text"),
+            );
+            if name == "fill_control" {
+                hands::fill_control(t, l, s)
+            } else {
+                hands::type_text(t, l, s)
+            }
+        }
         "focus_window" => pc::focus_window(text(args, "name")),
         "window_action" => pc::window_action(text(args, "name"), text(args, "action")),
         "close_window" => pc::close_window(text(args, "name")),
