@@ -29,6 +29,7 @@ mod overlay;
 mod pc;
 mod reflect;
 mod safety;
+mod screenmem;
 mod search;
 mod sense;
 mod server;
@@ -336,6 +337,7 @@ impl App {
         });
         let timer_tx = heartbeat_tx.clone();
         let timer_ctx = cc.egui_ctx.clone();
+        screenmem::spawn();
         timers::spawn(move |label| {
             let text = if label == "Timer" {
                 "Your timer's done.".to_string()

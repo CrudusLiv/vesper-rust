@@ -2193,6 +2193,25 @@ async function loadHeartbeatStatus() {
 
 document.getElementById('hb-refresh-btn')?.addEventListener('click', loadHeartbeatStatus);
 
+// Opt-in screen memory: a checkbox (screen_memory) plus how often to look and how long to keep it.
+function _renderScreenMemory(conf, container) {
+  const wrap = document.createElement('label');
+  wrap.style.cssText = 'display:flex; align-items:center; gap:8px; margin-bottom:10px; cursor:pointer;';
+  const toggle = document.createElement('input');
+  toggle.type = 'checkbox';
+  toggle.checked = conf.screen_memory === true;
+  const text = document.createElement('span');
+  text.className = 'settings-field-label';
+  text.textContent = 'Remember what is on screen (text of the front window, kept on this PC only)';
+  const hint = document.createElement('span');
+  hint.className = 'settings-save-hint';
+  wrap.append(toggle, text, hint);
+  container.appendChild(wrap);
+  toggle.addEventListener('change', () => _saveSetting('screen_memory', toggle.checked, hint));
+  _appendField(container, conf, { key: 'screen_memory_minutes', label: 'Look every (minutes)', type: 'number' });
+  _appendField(container, conf, { key: 'screen_memory_days', label: 'Keep for (days)', type: 'number' });
+}
+
 // Curated "Activity awareness" group appended to the Cfg tab: an enable toggle
 // (activity_awareness_enabled) + an editable chip list of exe names
 // (silence_when_running), added via a free-text field. Persisted with one
@@ -3055,6 +3074,10 @@ async function loadSettingsPanel() {
 
   section({ title: 'Activity awareness', defaultOpen: false }, async (body) => {
     await _renderActivityAwareness(conf, body);
+  });
+
+  section({ title: 'Screen memory', defaultOpen: false }, async (body) => {
+    _renderScreenMemory(conf, body);
   });
 
   section({ title: 'Apps', defaultOpen: false }, async (body) => {

@@ -132,6 +132,8 @@ fn origin() -> (i32, i32) {
 }
 
 fn run(ready: Sender<isize>) {
+    // The window's size and the coordinates it is given must be in real pixels.
+    crate::hands::init();
     unsafe {
         let Ok(instance) = GetModuleHandleW(None) else {
             let _ = ready.send(0);

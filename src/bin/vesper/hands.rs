@@ -7,7 +7,7 @@ use std::sync::Once;
 use std::time::Duration;
 
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
-use windows::Media::Ocr::OcrEngine;
+use windows::Media::Ocr::{OcrEngine, OcrResult};
 use windows::Storage::Streams::DataWriter;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
@@ -68,13 +68,20 @@ pub struct Control {
     pub enabled: bool,
 }
 
-fn init() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| unsafe {
-        // Only the --mcp helper process calls this, so there's no window of ours to disturb.
+// Pixel coordinates must mean real pixels (once per process), and WinRT (OCR) needs COM on
+// every thread that calls it.
+pub(crate) fn init() {
+    static DPI: Once = Once::new();
+    thread_local! {
+        static COM: () = unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        };
+    }
+    // In the main app the UI already set this, and asking again is refused harmlessly.
+    DPI.call_once(|| unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     });
+    COM.with(|_| {});
 }
 
 fn hwnd(id: isize) -> HWND {
@@ -703,8 +710,10 @@ pub fn find_text(win: &Win, query: &str) -> Result<Vec<Hit>, String> {
     ocr_find(win, query)
 }
 
-// Windows' own OCR over the window's pixels: for canvases, images and apps that share no controls.
-fn ocr_find(win: &Win, query: &str) -> Result<Vec<Hit>, String> {
+// Windows' own OCR over the window's pixels, with the factors that scale its coordinates back up
+// to the window's real size.
+fn recognize(win: &Win) -> Result<(OcrResult, f64, f64), String> {
+    init();
     let shot = grab(win)?;
     let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| {
         "Windows has no OCR language installed (Settings > Time & language > Language).".to_string()
@@ -727,10 +736,25 @@ fn ocr_find(win: &Win, query: &str) -> Result<Vec<Hit>, String> {
         engine.RecognizeAsync(&bitmap)?.join()
     })()
     .map_err(|e| format!("reading the window failed: {e}"))?;
-    let (sx, sy) = (
+    Ok((
+        result,
         shot.w as f64 / small.w as f64,
         shot.h as f64 / small.h as f64,
-    );
+    ))
+}
+
+// All the text Windows can read in the window, for screen memory.
+pub fn ocr_text(win: &Win) -> Result<String, String> {
+    let (result, _, _) = recognize(win)?;
+    result
+        .Text()
+        .map(|t| t.to_string())
+        .map_err(|e| e.to_string())
+}
+
+// For canvases, images and apps that share no controls.
+fn ocr_find(win: &Win, query: &str) -> Result<Vec<Hit>, String> {
+    let (result, sx, sy) = recognize(win)?;
     // GetWindowRect's origin, which the picture starts at.
     let mut origin = RECT::default();
     unsafe { GetWindowRect(hwnd(win.hwnd), &mut origin).map_err(|e| e.to_string())? };

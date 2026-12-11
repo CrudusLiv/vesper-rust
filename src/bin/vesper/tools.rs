@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::finance::{self, Stamp};
-use crate::{files, google, hands, modes, overlay, pc, safety, search, tidy, vault};
+use crate::{files, google, hands, modes, overlay, pc, safety, screenmem, search, tidy, vault};
 
 const NO_VAULT_MEMORY: &str = "No vault configured — set vault_path in settings to enable memory.";
 const NO_VAULT_NOTES: &str = "No vault configured — set vault_path in settings to enable notes.";
@@ -186,6 +186,16 @@ const SPECS: &[Spec] = &[
             ("label", "string", false),
             ("target", "string", false),
         ],
+    },
+    Spec {
+        name: "search_screen_memory",
+        description: "Search the text of what was on the user's screen earlier today or in recent days (only works if they switched screen memory on). Use for 'what was that error / page / number I saw?'. Returns when, which app and a snippet.",
+        args: &[("query", "string", true), ("limit", "integer", false)],
+    },
+    Spec {
+        name: "clear_screen_memory",
+        description: "Erase everything screen memory has kept. Requires user confirmation.",
+        args: &[],
     },
     Spec {
         name: "list_modes",
@@ -534,6 +544,14 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<Str
             number(args, "seconds").unwrap_or(5.0).max(1.0) as u64,
         ),
         "draw" => draw(args),
+        "search_screen_memory" => screenmem::search(
+            text(args, "query"),
+            number(args, "limit").map_or(5, |n| n.clamp(1.0, 20.0) as usize),
+        ),
+        "clear_screen_memory" => {
+            approve(name, args)?;
+            screenmem::clear()
+        }
         "list_modes" => Ok(modes::list(&ctx.conf)),
         "run_mode" => modes::run(&ctx.conf, text(args, "name")),
         "plan_downloads_tidy" => {
