@@ -563,7 +563,11 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<Str
         "clipboard_history" => {
             clipboard::history(number(args, "limit").map_or(10, |n| n.clamp(1.0, 25.0) as usize))
         }
-        "restore_clipboard" => clipboard::restore(number(args, "number").unwrap_or(1.0) as usize),
+        "restore_clipboard" => {
+            // It changes what the user will paste next, so it asks.
+            approve(name, args)?;
+            clipboard::restore(number(args, "number").unwrap_or(1.0) as usize)
+        }
         "clear_screen_memory" => {
             approve(name, args)?;
             screenmem::clear()

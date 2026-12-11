@@ -2227,6 +2227,24 @@ function _renderScreenMemory(conf, container) {
   cbToggle.addEventListener('change', () => _saveSetting('clipboard_history', cbToggle.checked, cbHint));
 }
 
+// Opt-in wake word: say "hey Vesper" instead of holding the talk key. The mic stays open while on.
+function _renderWakeWord(conf, container) {
+  const wrap = document.createElement('label');
+  wrap.style.cssText = 'display:flex; align-items:center; gap:8px; margin-bottom:10px; cursor:pointer;';
+  const toggle = document.createElement('input');
+  toggle.type = 'checkbox';
+  toggle.checked = conf.wake_word === true;
+  const text = document.createElement('span');
+  text.className = 'settings-field-label';
+  text.textContent = 'Listen for "hey Vesper" (the mic stays open; speech is processed on this PC and dropped unless it starts with the wake phrase)';
+  const hint = document.createElement('span');
+  hint.className = 'settings-save-hint';
+  wrap.append(toggle, text, hint);
+  container.appendChild(wrap);
+  toggle.addEventListener('change', () => _saveSetting('wake_word', toggle.checked, hint));
+  _appendField(container, conf, { key: 'wake_threshold', label: 'Mic loudness that counts as speech (0.005 to 0.1; raise it in a noisy room)', type: 'number' });
+}
+
 // Curated "Activity awareness" group appended to the Cfg tab: an enable toggle
 // (activity_awareness_enabled) + an editable chip list of exe names
 // (silence_when_running), added via a free-text field. Persisted with one
@@ -3089,6 +3107,10 @@ async function loadSettingsPanel() {
 
   section({ title: 'Activity awareness', defaultOpen: false }, async (body) => {
     await _renderActivityAwareness(conf, body);
+  });
+
+  section({ title: 'Wake word', defaultOpen: false }, async (body) => {
+    _renderWakeWord(conf, body);
   });
 
   section({ title: 'Screen memory', defaultOpen: false }, async (body) => {

@@ -40,25 +40,42 @@ pub fn level() -> f32 {
     f32::from_bits(LEVEL.load(Ordering::Relaxed))
 }
 
-pub fn spawn(model: PathBuf, wake: impl Fn() + Send + 'static) -> Receiver<VoiceEvent> {
+pub fn spawn(model: PathBuf, wake: impl Fn() + Send + Sync + 'static) -> Receiver<VoiceEvent> {
     let (tx, rx) = mpsc::channel();
+    let wake = Arc::new(wake);
     thread::spawn(move || {
-        let send = |event| {
-            let _ = tx.send(event);
-            wake();
+        // Push-to-talk and the wake-word thread report through the same channel.
+        let sender = move || {
+            let (tx, wake) = (tx.clone(), Arc::clone(&wake));
+            move |event| {
+                let _ = tx.send(event);
+                wake();
+            }
         };
+        let send = sender();
         init_com();
-        if let Err(e) = run(&model, &send) {
+        if let Err(e) = run(&model, &send, sender()) {
             send(VoiceEvent::Error(format!("voice stopped: {e}")));
         }
     });
     rx
 }
 
-fn run(model: &Path, send: &dyn Fn(VoiceEvent)) -> Result<(), String> {
+fn run(
+    model: &Path,
+    send: &dyn Fn(VoiceEvent),
+    wake_send: impl Fn(VoiceEvent) + Send + 'static,
+) -> Result<(), String> {
     whisper_rs::install_logging_hooks();
-    let ctx = WhisperContext::new_with_params(model, WhisperContextParameters::default())
-        .map_err(|e| format!("loading {}: {e}", model.display()))?;
+    let ctx = Arc::new(
+        WhisperContext::new_with_params(model, WhisperContextParameters::default())
+            .map_err(|e| format!("loading {}: {e}", model.display()))?,
+    );
+    // The wake-word thread idles until `wake_word` is switched on, so Settings can start it live.
+    {
+        let ctx = Arc::clone(&ctx);
+        thread::spawn(move || wake_listener(&ctx, &wake_send));
+    }
 
     // The talk key is swallowed by the keyboard hook, so this loop must outlive a bad press
     // (a headset unplugged, the default mic changed): report it and wait for the next one.
@@ -68,6 +85,184 @@ fn run(model: &Path, send: &dyn Fn(VoiceEvent)) -> Result<(), String> {
             crate::logfile::line(&format!("voice: {e}"));
             send(VoiceEvent::Error(format!("voice: {e}")));
             wait_for_key(false);
+        }
+    }
+}
+
+// ---- Wake word: "hey Vesper", alongside push-to-talk. Opt-in with `wake_word` in config.json.
+// The mic is only open while it's on. Speech is cut into utterances by loudness, each is
+// transcribed on this PC with the same Whisper model, and only one that starts "hey Vesper" does
+// anything; everything else is dropped unheard. Silent while she speaks, while push-to-talk is
+// held and while paused, so she can't wake herself.
+
+const GREETINGS: &[&str] = &["hey", "hi", "okay", "ok", "yo"];
+// After a bare "hey Vesper", how long the follow-up request may take to start.
+const FOLLOW_UP: Duration = Duration::from_secs(8);
+const SPOKEN_ECHO: Duration = Duration::from_millis(800);
+
+// What follows "hey Vesper" in `heard` if it opens that way (empty for a bare wake phrase).
+fn after_wake(heard: &str) -> Option<String> {
+    let words: Vec<&str> = heard.split_whitespace().collect();
+    let plain = |w: &str| {
+        w.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    };
+    let at = (0..3).find(|&i| {
+        i + 1 < words.len()
+            && GREETINGS.contains(&plain(words[i]).as_str())
+            && plain(words[i + 1]) == "vesper"
+    })?;
+    let rest = words[at + 2..].join(" ");
+    Some(
+        rest.trim_start_matches(|c: char| !c.is_alphanumeric())
+            .to_string(),
+    )
+}
+
+// Cuts a stream of mono samples into utterances: starts when a chunk is loud, ends after 0.7 s of
+// quiet or 8 s, keeps a little lead-in so the first word isn't clipped, and drops blips.
+struct Segmenter {
+    threshold: f32,
+    rate: usize,
+    buf: Vec<f32>,
+    active: bool,
+    voiced: usize,
+    quiet: usize,
+}
+
+impl Segmenter {
+    fn new(threshold: f32, rate: usize) -> Self {
+        Segmenter {
+            threshold,
+            rate,
+            buf: Vec::new(),
+            active: false,
+            voiced: 0,
+            quiet: 0,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.buf.clear();
+        self.active = false;
+        self.voiced = 0;
+        self.quiet = 0;
+    }
+
+    fn push(&mut self, mono: &[f32]) -> Option<Vec<f32>> {
+        let rms = (mono.iter().map(|s| s * s).sum::<f32>() / mono.len().max(1) as f32).sqrt();
+        let loud = rms > self.threshold;
+        self.buf.extend_from_slice(mono);
+        if !self.active {
+            let lead_in = self.rate * 3 / 10;
+            if self.buf.len() > lead_in {
+                self.buf.drain(..self.buf.len() - lead_in);
+            }
+            if loud {
+                self.active = true;
+                self.voiced = mono.len();
+                self.quiet = 0;
+            }
+            return None;
+        }
+        if loud {
+            self.voiced += mono.len();
+            self.quiet = 0;
+        } else {
+            self.quiet += mono.len();
+        }
+        if self.quiet < self.rate * 7 / 10 && self.buf.len() < self.rate * 8 {
+            return None;
+        }
+        let voiced = self.voiced;
+        let done = std::mem::take(&mut self.buf);
+        self.reset();
+        (voiced >= self.rate * 4 / 10).then_some(done)
+    }
+}
+
+fn wake_on() -> bool {
+    config::load()["wake_word"].as_bool() == Some(true)
+}
+
+fn wake_listener(ctx: &WhisperContext, send: &dyn Fn(VoiceEvent)) {
+    init_com();
+    loop {
+        if !wake_on() {
+            thread::sleep(Duration::from_secs(3));
+            continue;
+        }
+        if let Err(e) = wake_session(ctx, send) {
+            crate::logfile::line(&format!("wake word: {e}"));
+            thread::sleep(Duration::from_secs(10));
+        }
+    }
+}
+
+// One open mic, until it fails or the setting is switched off.
+fn wake_session(ctx: &WhisperContext, send: &dyn Fn(VoiceEvent)) -> Result<(), String> {
+    let mic = cpal::default_host()
+        .default_input_device()
+        .ok_or("no microphone found")?;
+    let config = mic.default_input_config().map_err(|e| e.to_string())?;
+    let (channels, rate) = (config.channels() as usize, config.sample_rate());
+    let (chunks_tx, chunks) = mpsc::channel::<Vec<f32>>();
+    let stream = mic
+        .build_input_stream(
+            config.config(),
+            move |data: &[f32], _: &_| {
+                let mono = data
+                    .chunks(channels)
+                    .map(|f| f.iter().sum::<f32>() / f.len() as f32)
+                    .collect();
+                let _ = chunks_tx.send(mono);
+            },
+            |_| {},
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    let threshold = config::load()["wake_threshold"].as_f64().unwrap_or(0.02) as f32;
+    let mut segmenter = Segmenter::new(threshold, rate as usize);
+    let mut mute_until = Instant::now();
+    let mut awaiting: Option<Instant> = None;
+    loop {
+        let chunk = match chunks.recv_timeout(Duration::from_secs(2)) {
+            Ok(chunk) => chunk,
+            Err(mpsc::RecvTimeoutError::Timeout) if wake_on() => continue,
+            Err(mpsc::RecvTimeoutError::Timeout) => return Ok(()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err("the mic stopped".into()),
+        };
+        // Her own voice, push-to-talk and a paused Vesper never count (nor the echo after).
+        if crate::speak::SPEAKING.load(Ordering::Relaxed)
+            || keys::PTT_DOWN.load(Ordering::Relaxed)
+            || config::paused()
+        {
+            mute_until = Instant::now() + SPOKEN_ECHO;
+        }
+        if Instant::now() < mute_until {
+            segmenter.reset();
+            continue;
+        }
+        let Some(utterance) = segmenter.push(&chunk) else {
+            continue;
+        };
+        let audio = to_mono_16k(&utterance, 1, rate);
+        let heard = transcribe(ctx, &audio)?;
+        if awaiting.take().is_some_and(|t| t.elapsed() < FOLLOW_UP) {
+            send(VoiceEvent::Heard(heard));
+        } else {
+            match after_wake(&heard) {
+                Some(command) if command.is_empty() => {
+                    send(VoiceEvent::Listening);
+                    awaiting = Some(Instant::now());
+                }
+                Some(command) => send(VoiceEvent::Heard(command)),
+                None => {}
+            }
+        }
+        if !wake_on() {
+            return Ok(());
         }
     }
 }
@@ -186,6 +381,64 @@ pub fn spawn_clap_detector(conf: &Value, on_clap: impl Fn() + Send + 'static) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use super::*;
+
+    #[test]
+    fn the_wake_phrase_opens_an_utterance_and_the_rest_is_the_request() {
+        assert_eq!(
+            after_wake("Hey, Vesper. What's the time?").as_deref(),
+            Some("What's the time?")
+        );
+        assert_eq!(after_wake("okay vesper").as_deref(), Some(""));
+        assert_eq!(
+            after_wake("Hi Vesper, open spotify").as_deref(),
+            Some("open spotify")
+        );
+        // Only at the start: mentioning her in passing doesn't wake her.
+        assert_eq!(after_wake("I told her hey vesper is a nice name"), None);
+        assert_eq!(after_wake("vesper what time is it"), None);
+        assert_eq!(after_wake("hey there"), None);
+        assert_eq!(after_wake(""), None);
+    }
+
+    #[test]
+    fn speech_is_cut_into_utterances_and_blips_and_silence_are_dropped() {
+        let rate = 1000;
+        let mut s = Segmenter::new(0.1, rate);
+        let loud = vec![0.5f32; 100];
+        let quiet = vec![0.0f32; 100];
+        // Silence never starts anything.
+        for _ in 0..30 {
+            assert!(s.push(&quiet).is_none());
+        }
+        // 0.5 s of speech, then 0.7 s of quiet ends it.
+        for _ in 0..5 {
+            assert!(s.push(&loud).is_none());
+        }
+        let mut out = None;
+        for _ in 0..8 {
+            out = out.or(s.push(&quiet));
+        }
+        let utterance = out.expect("the utterance ended");
+        // 0.2 s of lead-in before the first loud chunk + speech (0.5 s) + the quiet that ended it (0.7 s).
+        assert_eq!(utterance.len(), 200 + 500 + 700);
+        // A 0.1 s blip is too short to be speech.
+        let mut s = Segmenter::new(0.1, rate);
+        assert!(s.push(&loud).is_none());
+        let mut out = None;
+        for _ in 0..8 {
+            out = out.or(s.push(&quiet));
+        }
+        assert!(out.is_none());
+        // Endless noise is cut off at 8 s.
+        let mut s = Segmenter::new(0.1, rate);
+        let ended = (0..90).find_map(|_| s.push(&loud));
+        assert!(ended.is_some_and(|u| u.len() <= 8000 + 100));
+    }
 }
 
 // ponytail: linear interpolation without a low-pass filter; fine for speech into Whisper,

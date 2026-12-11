@@ -33,6 +33,35 @@ fn remember(history: &mut History, ts: i64, text: &str) {
     history.truncate(KEEP);
 }
 
+// Tokens, keys and passwords look the same whoever copied them: a known prefix, or one long
+// unbroken string of mixed letters and digits. Those never go to the model.
+fn looks_secret(text: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "sk-",
+        "ghp_",
+        "gho_",
+        "github_pat_",
+        "akia",
+        "xox",
+        "eyj",
+        "-----begin",
+        "glpat-",
+    ];
+    let t = text.trim();
+    let lower = t.to_lowercase();
+    if PREFIXES.iter().any(|p| lower.starts_with(p)) {
+        return true;
+    }
+    t.len() >= 20
+        && !t.contains(char::is_whitespace)
+        && t.chars().any(|c| c.is_ascii_digit())
+        && t.chars().any(|c| c.is_ascii_alphabetic())
+        && !t.contains("://")
+        && !t.contains('/')
+        && !t.contains('\\')
+        && !t.contains('.')
+}
+
 // Password managers set this format on what they copy, to keep it out of clipboard monitors.
 fn excluded() -> bool {
     unsafe {
@@ -90,7 +119,11 @@ pub fn history(limit: usize) -> Result<String, String> {
         .take(limit)
         .enumerate()
         .map(|(i, (ts, text))| {
-            let shown: String = text.replace('\n', " ").chars().take(100).collect();
+            let shown: String = if looks_secret(text) {
+                "[hidden: looks like a key or password]".into()
+            } else {
+                text.replace('\n', " ").chars().take(100).collect()
+            };
             format!("{}. ({}) {shown}", i + 1, screenmem::ago(now - ts))
         })
         .collect::<Vec<_>>()
@@ -120,6 +153,28 @@ pub fn restore(n: usize) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_and_tokens_are_recognised_but_ordinary_text_and_links_are_not() {
+        for secret in [
+            "sk-ant-api03-abcdefghijklmnop",
+            "ghp_1234567890abcdefghijklmnopqrstuv",
+            "AKIAIOSFODNN7EXAMPLE",
+            "-----BEGIN PRIVATE KEY-----",
+            "x7Gh29KdLmQp40ZtVb81aWc3",
+        ] {
+            assert!(looks_secret(secret), "{secret}");
+        }
+        for fine in [
+            "meet at 5pm tomorrow",
+            "https://example.com/some/long/path/abc123def456",
+            "C:\\Users\\me\\Documents\\report2024final.docx",
+            "short1",
+            "version1.2.3-release-candidate",
+        ] {
+            assert!(!looks_secret(fine), "{fine}");
+        }
+    }
 
     #[test]
     fn newest_first_no_duplicates_capped_and_blanks_ignored() {
