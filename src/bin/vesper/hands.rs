@@ -35,9 +35,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetCursorPos, GetWindowLongW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, SW_RESTORE, SetCursorPos, SetForegroundWindow,
-    ShowWindow, WS_EX_TOOLWINDOW,
+    EnumWindows, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, SW_RESTORE, SetCursorPos,
+    SetForegroundWindow, ShowWindow, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, BSTR};
 
@@ -161,7 +161,7 @@ pub fn resolve(target: &str) -> Result<Win, String> {
         }
     };
     let win = found.ok_or_else(|| format!("no open window matches {target:?}"))?;
-    if crate::safety::hands_off(&win.exe) {
+    if crate::safety::hands_off(&win.exe) || crate::safety::private_title(&win.title) {
         return Err(format!("{} is off limits: I never look at it.", win.exe));
     }
     Ok(win)
@@ -435,25 +435,26 @@ fn find_control(target: &str, label: &str) -> Result<(Win, IUIAutomationElement,
     Ok((win, el, control))
 }
 
-// The real label of the control a click would hit, for the safety check before anything is pressed.
-pub fn control_label(target: &str, label: &str) -> Result<String, String> {
-    find_control(target, label).map(|(_, _, c)| c.label)
-}
-
 // Presses a button or link: through UI Automation when the control supports it (no cursor
-// needed), otherwise a real click on its middle.
-pub fn click_control(target: &str, label: &str) -> Result<String, String> {
+// needed), otherwise a real click on its middle. `check` sees the real label of the control about
+// to be pressed (the same one pressed, not a second lookup) and can veto it.
+pub fn click_control(
+    target: &str,
+    label: &str,
+    check: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<String, String> {
     let (win, el, c) = find_control(target, label)?;
     if !c.enabled {
         return Err(format!("{:?} is disabled.", c.label));
     }
+    check(&c.label)?;
     let invoked = unsafe {
         el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
             .and_then(|p| p.Invoke())
             .is_ok()
     };
     if !invoked {
-        focus(&win);
+        focus(&win)?;
         click_at(c.bounds[0] + c.bounds[2] / 2, c.bounds[1] + c.bounds[3] / 2);
     }
     Ok(format!("pressed {:?} in {}", c.label, win.exe))
@@ -468,7 +469,7 @@ pub fn fill_control(target: &str, label: &str, text: &str) -> Result<String, Str
             .is_ok()
     };
     if !set {
-        focus(&win);
+        focus(&win)?;
         unsafe {
             let _ = el.SetFocus();
         }
@@ -483,13 +484,13 @@ pub fn type_text(target: &str, label: &str, text: &str) -> Result<String, String
         resolve_for_input(target)?
     } else {
         let (win, el, _) = find_control(target, label)?;
-        focus(&win);
+        focus(&win)?;
         unsafe {
             let _ = el.SetFocus();
         }
         win
     };
-    focus(&win);
+    focus(&win)?;
     type_unicode(text);
     Ok(format!(
         "typed {} characters into {}",
@@ -498,12 +499,22 @@ pub fn type_text(target: &str, label: &str, text: &str) -> Result<String, String
     ))
 }
 
-fn focus(win: &Win) {
+// Brings the window to the front and checks it got there: raw keys and clicks go to whatever is
+// in front, so if Windows refused the switch the input must not be sent.
+fn focus(win: &Win) -> Result<(), String> {
     unsafe {
         let _ = ShowWindow(hwnd(win.hwnd), SW_RESTORE);
         let _ = SetForegroundWindow(hwnd(win.hwnd));
     }
     std::thread::sleep(Duration::from_millis(120));
+    if unsafe { GetForegroundWindow() } == hwnd(win.hwnd) {
+        Ok(())
+    } else {
+        Err(format!(
+            "couldn't bring {} to the front, so nothing was sent.",
+            win.exe
+        ))
+    }
 }
 
 fn send(inputs: &[INPUT]) {

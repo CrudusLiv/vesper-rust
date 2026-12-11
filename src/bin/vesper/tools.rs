@@ -457,11 +457,12 @@ pub fn call(name: &str, args: &Value, ctx: &Ctx, approve: Approve) -> Result<Str
         "find_on_screen" => hands::find_report(text(args, "text"), text(args, "target")),
         "click_control" => {
             let (target, label) = (text(args, "target"), text(args, "label"));
-            let real = hands::control_label(target, label)?;
-            if safety::risky_click(&real).is_some() {
-                approve(name, &json!({"press": real, "target": target}))?;
-            }
-            hands::click_control(target, label)
+            hands::click_control(target, label, |real| {
+                if safety::risky_click(real).is_some() {
+                    approve(name, &json!({"press": real, "target": target}))?;
+                }
+                Ok(())
+            })
         }
         "fill_control" | "type_text" => {
             // Enter submits whatever field has focus (a chat message, a search, a form), and

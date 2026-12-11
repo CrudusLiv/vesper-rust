@@ -25,9 +25,28 @@ pub fn hands_off(exe: &str) -> bool {
         || SYSTEM_EXES.contains(&exe.as_str())
 }
 
-// Shells and terminals: reading them is fine, but typing or clicking in one runs commands, and
-// what the brain reads on a page could talk it into that.
+// Private-browsing windows are never read, acted on or logged. Chrome Incognito doesn't mark its
+// title; add chrome.exe to PASSWORD_MANAGERS if that matters.
+const PRIVATE_MARKERS: &[&str] = &["inprivate", "private browsing"];
+
+pub fn private_title(title: &str) -> bool {
+    let lower = title.to_lowercase();
+    PRIVATE_MARKERS.iter().any(|m| lower.contains(m))
+}
+
+// Windows where typing or clicking runs commands (shells, the Run dialog's host, registry and
+// management consoles, interpreters, ssh): reading them is fine, but what the brain reads on a
+// page could talk it into acting. A denylist: editors with a built-in terminal (VS Code) are not
+// on it, and the ambient agent asks before every act tool anyway.
 const SHELLS: &[&str] = &[
+    "explorer.exe",
+    "regedit.exe",
+    "mmc.exe",
+    "taskmgr.exe",
+    "ssh.exe",
+    "python.exe",
+    "pythonw.exe",
+    "node.exe",
     "cmd.exe",
     "powershell.exe",
     "pwsh.exe",
@@ -55,6 +74,10 @@ const RISKY: &[&str] = &[
     "reset",
     "deactivate",
     "uninstall",
+    "install",
+    "allow",
+    "run",
+    "grant",
     "discard",
     "format",
     "revoke",
@@ -210,5 +233,15 @@ mod tests {
             assert!(!hands_off(exe), "{exe} can still be read");
         }
         assert!(!input_off("notepad.exe"));
+        for exe in ["explorer.exe", "regedit.exe", "Python.exe", "ssh.exe"] {
+            assert!(input_off(exe), "{exe}");
+        }
+    }
+
+    #[test]
+    fn private_windows_are_recognised() {
+        assert!(private_title("Bing - InPrivate - Microsoft Edge"));
+        assert!(private_title("Mozilla Firefox Private Browsing"));
+        assert!(!private_title("Private notes - Notepad"));
     }
 }
