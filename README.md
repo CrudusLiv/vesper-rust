@@ -94,7 +94,24 @@ flowchart LR
 | Files | `find_files`, `search_files` |
 | PC control | `launch_app`, `list_windows`, `focus_window`, `window_action`, `close_window`, `minimize_all`, `set_volume`, `media_control`, `set_brightness`, `battery_status`, `lock_pc`, `power_action`, `empty_recycle_bin` |
 | Timers | `set_timer`, `list_timers`, `cancel_timer` |
+| Screen (see and act) | `front_window`, `read_window`, `screenshot`, `find_on_screen`, `highlight`, `draw`, `click_control`, `fill_control`, `type_text` |
+| Routines and tidying | `list_modes`, `run_mode`, `plan_downloads_tidy`, `tidy_downloads` |
+| Opt-in memory | `search_screen_memory`, `clear_screen_memory`, `clipboard_history`, `restore_clipboard` |
 | Safety | `undo_last_action` |
+
+### What she can see and do on screen
+
+Vesper reads windows through Windows' own accessibility tree and OCR, points with a ring or arrow drawn over the screen, and can click and type, with a safety layer in `safety.rs`. She never looks at password managers, private-browsing windows, the lock screen or her own window. She won't type into terminals or shells, checks the window really is in front before any raw click or keystroke, and asks first for buttons like delete, pay, send or install and for anything that would press Enter. The ambient agent asks before every act tool.
+
+### Opt-in extras (all off until you switch them on in Settings or `config.json`)
+
+| Setting | What it does |
+| --- | --- |
+| `screen_memory` | OCR of the front window every `screen_memory_minutes` into a local search store, kept `screen_memory_days` |
+| `clipboard_history` | the last 25 copies, in memory only; key-like entries are hidden from the model |
+| `wake_word` | say "hey Vesper" instead of holding the talk key; the mic stays open, speech is processed on this PC |
+| `phone_webhook_url` | a Discord webhook or `https://ntfy.sh/<topic>`; timers and spoken lines are sent there after you've been away `phone_after_minutes` |
+| `modes` | named routines, e.g. `{"work": {"open": ["code"], "volume": 30, "minimize_all": true}}` |
 
 ## Tech stack
 

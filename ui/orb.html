@@ -3109,6 +3109,11 @@ async function loadSettingsPanel() {
     await _renderActivityAwareness(conf, body);
   });
 
+  section({ title: 'Phone alerts', defaultOpen: false }, async (body) => {
+    _appendField(body, conf, { key: 'phone_webhook_url', label: 'Webhook URL (https): a Discord channel webhook or https://ntfy.sh/<your-topic>. Timers and reminders are sent there when you are away from the PC.', type: 'text' });
+    _appendField(body, conf, { key: 'phone_after_minutes', label: 'Away for at least (minutes)', type: 'number' });
+  });
+
   section({ title: 'Wake word', defaultOpen: false }, async (body) => {
     _renderWakeWord(conf, body);
   });

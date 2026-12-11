@@ -28,6 +28,7 @@ mod mcp;
 mod modes;
 mod overlay;
 mod pc;
+mod phone;
 mod reflect;
 mod safety;
 mod screenmem;
@@ -823,6 +824,10 @@ impl eframe::App for App {
             {
                 toast::show("Vesper", &speak::strip_tags(text));
             }
+            // Stepped away? Spoken lines reach their phone too.
+            if let heartbeat::Out::Speak(text) | heartbeat::Out::Alert(text) = &out {
+                phone::push(&conf, &speak::strip_tags(text), sense::idle_seconds());
+            }
             match out {
                 heartbeat::Out::Speak(text) | heartbeat::Out::Alert(text) => {
                     self.unprompted.push(text.clone());
@@ -863,6 +868,23 @@ impl eframe::App for App {
                         self.input = text;
                         self.send();
                     }
+                }
+                VoiceEvent::HeardWake(text) => {
+                    self.listening = false;
+                    self.thinking = false;
+                    if text.is_empty() {
+                        continue;
+                    }
+                    if killswitch_phrase(&text).is_none() && !self.pending.is_empty() {
+                        // Wake-word audio can't approve anything, so it isn't even read as an answer.
+                        self.show(
+                            Who::System,
+                            "A request is waiting for your answer: use the talk key or click Yes or No. The wake word can't approve things.".into(),
+                        );
+                        continue;
+                    }
+                    self.input = text;
+                    self.send();
                 }
                 VoiceEvent::Error(e) => {
                     self.listening = false;

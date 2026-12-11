@@ -30,6 +30,9 @@ pub enum VoiceEvent {
     Listening,
     Transcribing,
     Heard(String),
+    // Said after "hey Vesper": anyone in earshot (or a video) can say it, so it never answers an
+    // approval card; only push-to-talk or a click can.
+    HeardWake(String),
     Error(String),
 }
 
@@ -250,14 +253,14 @@ fn wake_session(ctx: &WhisperContext, send: &dyn Fn(VoiceEvent)) -> Result<(), S
         let audio = to_mono_16k(&utterance, 1, rate);
         let heard = transcribe(ctx, &audio)?;
         if awaiting.take().is_some_and(|t| t.elapsed() < FOLLOW_UP) {
-            send(VoiceEvent::Heard(heard));
+            send(VoiceEvent::HeardWake(heard));
         } else {
             match after_wake(&heard) {
                 Some(command) if command.is_empty() => {
                     send(VoiceEvent::Listening);
                     awaiting = Some(Instant::now());
                 }
-                Some(command) => send(VoiceEvent::Heard(command)),
+                Some(command) => send(VoiceEvent::HeardWake(command)),
                 None => {}
             }
         }

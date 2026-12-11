@@ -635,6 +635,8 @@ const SETTINGS_ALLOWED: &[&str] = &[
     "clipboard_history",
     "wake_word",
     "wake_threshold",
+    "phone_webhook_url",
+    "phone_after_minutes",
     "auto_update",
     "ui_render_mode",
     "ui_face_mode",
