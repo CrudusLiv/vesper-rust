@@ -1976,6 +1976,10 @@ async function _saveSetting(key, value, hintEl) {
       hintEl.className = 'settings-save-hint' + (res.ok ? ' saved' : '');
       setTimeout(() => { hintEl.textContent = ''; hintEl.className = 'settings-save-hint'; }, 1800);
     }
+    // The page's own keys apply at once, no restart.
+    const pageKey = { ui_dock_hotkey: 'dock', ui_undock_hotkey: 'undock',
+      ui_confirm_yes_hotkey: 'confirmYes', ui_confirm_no_hotkey: 'confirmNo' }[key];
+    if (res.ok && pageKey) VESPER_HOTKEYS[pageKey] = value;
     return res.ok;
   } catch (_) { return false; }
 }
@@ -2195,6 +2199,21 @@ document.getElementById('hb-refresh-btn')?.addEventListener('click', loadHeartbe
 
 // Opt-in screen memory: a checkbox (screen_memory) plus how often to look and how long to keep it.
 function _renderScreenMemory(conf, container) {
+  // The cursor orb is a separate opt-in, but lives in the same section.
+  const orbWrap = document.createElement('label');
+  orbWrap.style.cssText = 'display:flex; align-items:center; gap:8px; margin-bottom:10px; cursor:pointer;';
+  const orbToggle = document.createElement('input');
+  orbToggle.type = 'checkbox';
+  orbToggle.checked = conf.cursor_orb === true;
+  const orbText = document.createElement('span');
+  orbText.className = 'settings-field-label';
+  orbText.textContent = 'Orb that follows the cursor (glows gold when you highlight text)';
+  const orbHint = document.createElement('span');
+  orbHint.className = 'settings-save-hint';
+  orbWrap.append(orbToggle, orbText, orbHint);
+  container.appendChild(orbWrap);
+  orbToggle.addEventListener('change', () => _saveSetting('cursor_orb', orbToggle.checked, orbHint));
+
   const wrap = document.createElement('label');
   wrap.style.cssText = 'display:flex; align-items:center; gap:8px; margin-bottom:10px; cursor:pointer;';
   const toggle = document.createElement('input');

@@ -629,6 +629,7 @@ const SETTINGS_ALLOWED: &[&str] = &[
     "ui_toggle_hotkey",
     "quickbar_hotkey",
     "selection_hotkey",
+    "cursor_orb",
     "screen_memory",
     "screen_memory_minutes",
     "screen_memory_days",

@@ -126,6 +126,53 @@ fn scan_search(
     out
 }
 
+// Best folder or file for a spoken name, breadth-first so the shallowest hit wins: an exact name
+// beats a name that merely contains it. Used by open_path; ponytail: depth 5 and 3s cap, bump
+// them if deep trees go unfound.
+pub fn find_path(conf: &Value, name: &str) -> Option<PathBuf> {
+    let needle = name.trim().to_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
+    let deny = denylist(conf);
+    let started = Instant::now();
+    let mut partial: Option<PathBuf> = None;
+    let mut level: Vec<PathBuf> = roots(conf);
+    for _ in 0..5 {
+        let mut next = Vec::new();
+        for dir in &level {
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                let file = entry.file_name().to_string_lossy().to_lowercase();
+                if file.starts_with('.')
+                    || denied(Path::new(&file), &deny)
+                    || crate::safety::is_secret(&path)
+                {
+                    continue;
+                }
+                let stem = path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                if file == needle || stem == needle {
+                    return Some(path);
+                }
+                if partial.is_none() && file.contains(&needle) {
+                    partial = Some(path.clone());
+                }
+                if path.is_dir() {
+                    next.push(path);
+                }
+            }
+            if started.elapsed() > Duration::from_secs(3) {
+                return partial;
+            }
+        }
+        level = next;
+    }
+    partial
+}
+
 fn format_hit(path: &Path, line: &str, text: &str) -> String {
     let text: String = text.trim().chars().take(LINE_CLIP).collect();
     format!("{}:{line}: {text}", path.display())
@@ -258,6 +305,24 @@ mod tests {
         assert!(!glob_match("*.pdf", "notes.txt"));
         assert!(glob_match("*", "anything"));
         assert!(glob_match("*.key", "server.key"));
+    }
+
+    #[test]
+    fn find_path_prefers_exact_names_and_skips_secrets() {
+        let root = std::env::temp_dir().join(format!("vesper-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("work/vesper-rust")).unwrap();
+        std::fs::create_dir_all(root.join("vesper-rust-old")).unwrap();
+        std::fs::write(root.join("Resume.pdf"), "x").unwrap();
+        std::fs::write(root.join(".env"), "x").unwrap();
+        let conf = json!({"filesearch_roots": [root]});
+        assert_eq!(
+            find_path(&conf, "vesper-rust"),
+            Some(root.join("work/vesper-rust"))
+        );
+        assert_eq!(find_path(&conf, "resume"), Some(root.join("Resume.pdf")));
+        assert_eq!(find_path(&conf, ".env"), None);
+        assert_eq!(find_path(&conf, "nope"), None);
     }
 
     #[test]

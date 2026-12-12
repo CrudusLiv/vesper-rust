@@ -4,6 +4,7 @@ mod agent;
 mod apps;
 mod bar;
 mod brain;
+mod buddy;
 mod capsule;
 mod chatterbox;
 mod clipboard;
@@ -94,9 +95,20 @@ fetched, not now — real time has passed, possibly a long gap since you were la
 anything time-sensitive (calendar events, deadlines, email, upcoming/overdue anything), never \
 answer from an earlier tool result already in this conversation — call the tool again and answer \
 from the fresh result.";
+// Spoken requests are loose and speech-to-text mangles names; this teaches which tool a phrase means.
+const ACTION_NOTE: &str = "When the user asks you to do something on the PC, do it with a tool \
+rather than explaining how. Read requests by meaning, not exact words, and expect speech-to-text \
+slips (\"down loads\", \"doc u ments\"): \"open my downloads\", \"show me the vesper folder\", \"take me to \
+documents\" and \"pull up that file\" all mean open_path; \"open/start/launch spotify, notepad, \
+settings\" mean launch_app; \"switch to / go back to chrome\" means focus_window; \"make it \
+bigger / put it on the left\" means window_action; \"explain this / what I highlighted / fix \
+that / translate it\" with no text given means call highlighted_text first (if it finds none, \
+use front_window and read_window, or ask them to highlight it again). If a name is ambiguous, try the most likely \
+reading first and say what you opened; if a tool says it couldn't find something, try find_files or \
+list_windows once, then ask a short question. Never claim you opened something unless the tool \
+said so.";
 // Chatterbox restarts its intonation every chunk, so tiny chunks sound read out one line at a time.
 const MIN_SPOKEN_CHARS: usize = 60;
-const PYTHON_VESPER: &str = r"D:\GitHub\Vesper";
 // Python Vesper's confirm_timeout_seconds default.
 // Python's orb window size.
 const WINDOW_SIZE: egui::Vec2 = vec2(900.0, 700.0);
@@ -382,6 +394,8 @@ impl App {
                 .map_err(|e| log.push((Who::System, format!("speaking popup unavailable: {e}"))))
                 .ok()
         });
+        // Idle until `cursor_orb` is switched on in Settings (it checks every couple of seconds).
+        buddy::start();
         let bar = server.as_ref().filter(|_| webview.is_some()).and_then(|s| {
             bar::Bar::open(s.port)
                 .map_err(|e| log.push((Who::System, format!("quick bar unavailable: {e}"))))
@@ -537,6 +551,7 @@ impl App {
         };
         if state != self.shown_state {
             self.shown_state = state;
+            buddy::set_state(state);
             self.post(json!({"type": "state", "value": state}));
         }
         let busy = heartbeat::BUSY.load(std::sync::atomic::Ordering::Relaxed);
@@ -1212,7 +1227,7 @@ fn boot_problems() -> Vec<String> {
 fn system_prompt(dir: &Path) -> String {
     let t = unsafe { GetLocalTime() };
     let mut prompt = format!(
-        "{TRUST_NOTE}\n\n{}\n\n{VOICE_NOTE}\n\n{FRESHNESS_NOTE}\n\nCurrent time: {:04}-{:02}-{:02} {:02}:{:02} (local)",
+        "{TRUST_NOTE}\n\n{}\n\n{VOICE_NOTE}\n\n{ACTION_NOTE}\n\n{FRESHNESS_NOTE}\n\nCurrent time: {:04}-{:02}-{:02} {:02}:{:02} (local)",
         persona(dir),
         t.wYear,
         t.wMonth,
@@ -1294,58 +1309,7 @@ fn http() -> &'static ureq::Agent {
     })
 }
 
-// Copies what Rust Vesper still needs out of Python Vesper's folder, once, so that folder can go.
-// Files already in %APPDATA%\Vesper are never overwritten.
-fn adopt_python_data() {
-    let python = Path::new(PYTHON_VESPER);
-    let dir = data_dir();
-    let mut copies: Vec<(PathBuf, PathBuf)> = vec![
-        (python.join(".env"), dir.join(".env")),
-        (
-            python.join(".claude/data/gcal_synced.json"),
-            dir.join("gcal_synced.json"),
-        ),
-        (
-            python.join(".claude/data/state/reflect_status.json"),
-            dir.join("reflect_status.json"),
-        ),
-    ];
-    for entry in std::fs::read_dir(python.join(".claude/data"))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        let name = entry.file_name();
-        if name.to_string_lossy().starts_with("google_token") {
-            copies.push((entry.path(), dir.join(name)));
-        }
-    }
-    let snapshots =
-        python.join(".claude/data/fastembed-cache/models--qdrant--all-MiniLM-L6-v2-onnx/snapshots");
-    let model = std::fs::read_dir(snapshots)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| p.join("model.onnx").is_file());
-    for file in model
-        .iter()
-        .flat_map(|m| std::fs::read_dir(m).into_iter().flatten().flatten())
-    {
-        copies.push((file.path(), search::model_dir().join(file.file_name())));
-    }
-    for (from, to) in copies {
-        if from.is_file() && !to.exists() {
-            if let Some(parent) = to.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = std::fs::copy(&from, &to);
-        }
-    }
-}
-
 fn main() -> eframe::Result {
-    adopt_python_data();
     if std::env::args().any(|a| a == "--mcp") {
         mcp::serve();
         return Ok(());

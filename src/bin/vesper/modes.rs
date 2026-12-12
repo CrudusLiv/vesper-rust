@@ -46,7 +46,7 @@ pub fn run(conf: &Value, name: &str) -> Result<String, String> {
         .flatten()
         .filter_map(Value::as_str)
     {
-        done.push(pc::launch_app(conf, app));
+        done.push(pc::launch_app(conf, app, false));
     }
     if let Some(level) = mode["volume"].as_i64() {
         done.push(pc::set_volume(level.clamp(0, 100)).unwrap_or_else(|e| e));
@@ -57,9 +57,13 @@ pub fn run(conf: &Value, name: &str) -> Result<String, String> {
     if mode["minimize_all"].as_bool() == Some(true) {
         done.push(pc::minimize_all());
     }
+    if let Some(minutes) = mode["quiet_minutes"].as_u64() {
+        crate::gate::quiet_for(minutes.min(24 * 60));
+        done.push(format!("quiet for {minutes} minutes"));
+    }
     if done.is_empty() {
         return Err(format!(
-            "{name} mode has no steps: add \"open\", \"volume\", \"brightness\" or \"minimize_all\" under modes.{name} in config.json"
+            "{name} mode has no steps: add \"open\", \"volume\", \"brightness\", \"minimize_all\" or \"quiet_minutes\" under modes.{name} in config.json"
         ));
     }
     Ok(format!("{name} mode: {}", done.join("; ")))

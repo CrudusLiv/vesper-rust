@@ -43,12 +43,44 @@ Ticked items are done.
 - [x] **Python-era leftovers (runtime)**: the heartbeat no longer goes silent when Python's port answers, and reflection no longer reads Python's status file. Left: `adopt_python_data` (a one-time copy that does nothing without the folder) and comments that mention Python
 - [x] **Live keybinds**: quick bar, selected-text, show/hide and push-to-talk rebind without a restart. The page's own keys (dock, undock, confirm yes/no) are read when it loads
 
+## Understanding spoken requests
+- [x] **Open folders and files by voice**: `open_path` takes 'downloads', 'documents', 'desktop', 'pictures', 'recycle bin', 'this pc', 'vault', a full path or part of a name (searched breadth-first under the search roots); never runs programs or scripts, never opens credential files
+- [x] **Open any app by name**: `launch_app` tries `pc_control_apps`, then Windows' own apps (notepad, calculator, settings, task manager, paint, snipping tool, file explorer), then the Start Menu. The ambient agent and modes stay on the config list
+- [x] **Prompt note for loose phrasing**: the brain is told which tool a phrase means and to expect speech-to-text slips
+- [x] **Minimum gap between spoken lines** (20 s) in `Gate::admit`; a mode can hold speech with `quiet_minutes`
+- [x] **Dock, undock and confirm keys** rebind live
+
+## Cursor orb
+- [x] **Orb that follows the cursor**: opt-in `cursor_orb` (Settings, under Screen memory). A click-through, always-on-top glowing orb eases after the pointer, changes look while Vesper listens, thinks or speaks, hides in full-screen apps and while paused. Own code, written after seeing how EricTechPro/jarvis does it (that repo is AGPL, so nothing was copied)
+- [x] **Sees what you highlight**: after a drag or double click the orb checks (UI Automation, no clipboard) and glows gold for 8 s; `highlighted_text` reads it for "explain this / fix that". Never reads password fields, password managers or private windows
+- [ ] Highlights made with the keyboard (shift+arrows, ctrl+A) don't light the orb; `highlighted_text` and ctrl+alt+e still work
+- [ ] Browsers often hide selections until accessibility is on; then use ctrl+alt+e
+- [ ] Not yet: clicking the orb to ask about the highlight, or a speech bubble beside it
+
 ## Hands (Jarvis-style) and the overlay
 - [x] **Hands**: `front_window`, `read_window`, `screenshot`, `find_on_screen` (read); `click_control`, `fill_control`, `type_text` (act); `safety.rs` rules; every act path verifies the window is in front and asks for risky buttons and newlines
 - [x] **Pointing overlay**: `highlight` and `draw` put a ring, arrow or note on the screen; act tools ring their target first. Labels are capped and say "Vesper:", and nothing is drawn while an approval card is up
 - [x] **Ambient agent uses hands**: it can pull `front_window`/`read_window`/`highlight` during a look, and an error or not-responding window is a moment (its title is never put in the prompt)
 
-## Not built
+## What needs to be done
+
+### Not built
 - [ ] **Two-way phone bridge** (replies from the phone): needs a bot account and token
 - [ ] **Local-model brain**: a tool-calling loop of our own in place of the `claude` CLI; its own project
 - [ ] **No local server for the UI** (see above): needs the GUI running while it is done, since every route changes
+
+### Built but never tried live (try these by hand, fix what breaks)
+- [ ] **Cursor orb**: turn it on in Settings, check it trails smoothly, glows gold after highlighting text in a few apps, and says what you highlighted when asked
+- [ ] **"Open my downloads" / "open the vesper folder" / "open notepad"** by voice, and a mode with `quiet_minutes`
+- [ ] **Wake word**: say "hey Vesper" in your room; raise or lower `wake_threshold` if it fires on noise or never
+- [ ] **Phone push**: set `phone_webhook_url` to a Discord webhook or `https://ntfy.sh/<topic>` and leave the PC idle for `phone_after_minutes`
+- [ ] **Settings sections**: Screen memory, Wake word and Phone alerts rows save and reload
+- [ ] **Modes**: add a `modes` entry in config.json (with the apps in `pc_control_apps`) and run it by voice
+- [ ] **`tidy_downloads`**: approve a plan and check the files land in the right folders (only the preview was run)
+- [ ] **Live rebind** of push-to-talk and the show/hide key
+- [ ] **Browser address** in `front_window` against a real browser
+- [ ] **Screen memory and clipboard history** turned on for a few days: check the store doesn't grow oddly and secrets stay out
+
+### Small known gaps
+- [ ] **Windows 11 Focus sessions** aren't detected as Do Not Disturb (a mode can hold speech with `quiet_minutes` instead)
+- [ ] **Python leftovers**: only comments that mention Python remain (`adopt_python_data` is gone)

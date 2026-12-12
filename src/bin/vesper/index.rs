@@ -282,7 +282,6 @@ mod tests {
     #[test]
     #[ignore]
     fn indexes_the_real_vault() {
-        crate::adopt_python_data();
         let vault = crate::config::vault_dir(&crate::config::load()).unwrap();
         let db = std::env::temp_dir().join(format!("vesper-real-index-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&db);

@@ -24,7 +24,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-    IUIAutomationValuePattern, UIA_InvokePatternId, UIA_ValuePatternId,
+    IUIAutomationTextPattern, IUIAutomationValuePattern, UIA_InvokePatternId, UIA_TextPatternId,
+    UIA_ValuePatternId,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
@@ -832,6 +833,38 @@ fn match_words(words: &[(String, [f64; 4])], query: &str) -> Vec<(String, [f64; 
 
 fn bounds_text(b: [i32; 4]) -> String {
     format!("{},{} {}x{}", b[0], b[1], b[2], b[3])
+}
+
+const MAX_SELECTION: i32 = 4000;
+const NO_HIGHLIGHT: &str = "no highlighted text found in the window in front. Some apps, browsers especially, only share a selection once accessibility is on; the user can copy it instead";
+
+// The text highlighted in the window in front, read through UI Automation: no clipboard, no keys.
+// Refuses what resolve refuses, password fields, and focus that isn't in the front window.
+pub fn selected_text() -> Result<String, String> {
+    let win = resolve("front")?;
+    let auto = automation()?;
+    let err = |e: windows::core::Error| e.to_string();
+    unsafe {
+        let el = auto.GetFocusedElement().map_err(err)?;
+        let pid = el.CurrentProcessId().map_err(err)?;
+        let owner = crate::sense::exe_name(pid as u32).unwrap_or_default();
+        if owner.to_lowercase() != win.exe || el.CurrentIsPassword().is_ok_and(|p| p.as_bool()) {
+            return Err(NO_HIGHLIGHT.into());
+        }
+        let pattern = el
+            .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+            .map_err(|_| NO_HIGHLIGHT.to_string())?;
+        let ranges = pattern.GetSelection().map_err(err)?;
+        let mut out = String::new();
+        for i in 0..ranges.Length().map_err(err)? {
+            let range = ranges.GetElement(i).map_err(err)?;
+            out.push_str(&range.GetText(MAX_SELECTION).map_err(err)?.to_string());
+        }
+        if out.trim().is_empty() {
+            return Err(NO_HIGHLIGHT.into());
+        }
+        Ok(out)
+    }
 }
 
 // What the user is looking at: the app, its window, and a browser's address.

@@ -69,14 +69,152 @@ pub fn set_volume(level: i64) -> Result<String, String> {
     Ok(format!("volume set to {level}%"))
 }
 
-// Allowlist only: names come from config's pc_control_apps, never raw voice input.
-pub fn launch_app(conf: &Value, name: &str) -> String {
+// Windows' own apps by the names people say; not exes found by search, so safe to open by voice.
+const BUILTIN_APPS: &[(&str, &str)] = &[
+    ("file explorer", "explorer.exe"),
+    ("explorer", "explorer.exe"),
+    ("notepad", "notepad.exe"),
+    ("calculator", "calc.exe"),
+    ("task manager", "taskmgr.exe"),
+    ("paint", "mspaint.exe"),
+    ("snipping tool", "snippingtool.exe"),
+    ("settings", "ms-settings:"),
+];
+
+// The Start Menu app whose name is, or best contains, what was said.
+fn start_menu_app(name: &str) -> Option<String> {
+    let apps = crate::apps::discover();
+    apps.iter()
+        .find(|(n, _)| n == name)
+        .or_else(|| apps.iter().find(|(n, _)| n.contains(name)))
+        .map(|(_, exe)| exe.clone())
+}
+
+// Hands a path, URL or exe to the shell, like double-clicking it.
+fn shell_open(target: &str) -> Result<(), String> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let code = unsafe {
+        ShellExecuteW(
+            None,
+            windows::core::w!("open"),
+            &windows::core::HSTRING::from(target),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    // ShellExecute reports success as any value above 32.
+    match code.0 as isize {
+        n if n > 32 => Ok(()),
+        n => Err(format!("Windows couldn't open it (code {n})")),
+    }
+}
+
+// Files open only if they are plain documents or media; anything else (scripts, installers,
+// shortcuts, macro-enabled Office files, unknown types) is refused rather than guessed at.
+const OPENABLE: &[&str] = &[
+    "pdf", "txt", "md", "rtf", "csv", "log", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt",
+    "ods", "odp", "png", "jpg", "jpeg", "gif", "bmp", "webp", "svg", "mp3", "wav", "flac", "m4a",
+    "ogg", "mp4", "mkv", "mov", "avi", "webm",
+];
+
+// "my downloads folder" → C:\Users\x\Downloads; "recycle bin", "this pc" and "vault" work too.
+fn known_folder(conf: &Value, said: &str) -> Option<String> {
+    let said = said.trim().to_lowercase();
+    let said = said.trim_start_matches("the ").trim_start_matches("my ");
+    let said = said
+        .trim_end_matches(" folder")
+        .trim_end_matches(" directory")
+        .trim();
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    let in_home = |dir: &str| format!(r"{home}\{dir}");
+    match said {
+        "downloads" | "download" => Some(in_home("Downloads")),
+        "documents" | "docs" => Some(in_home("Documents")),
+        "desktop" => Some(in_home("Desktop")),
+        "pictures" | "photos" | "images" => Some(in_home("Pictures")),
+        "music" => Some(in_home("Music")),
+        "videos" | "movies" => Some(in_home("Videos")),
+        "home" | "user" => Some(home),
+        "appdata" => std::env::var("APPDATA").ok(),
+        "recycle bin" | "trash" | "bin" => Some("shell:RecycleBinFolder".into()),
+        "this pc" | "my computer" | "computer" => Some("shell:MyComputerFolder".into()),
+        "vault" | "notes" => crate::config::vault_dir(conf).map(|v| v.display().to_string()),
+        _ => None,
+    }
+}
+
+// Opens a folder in File Explorer or a file in its default app. Executables and scripts are
+// refused: opening is for looking at things, not running them.
+pub fn open_path(conf: &Value, said: &str) -> Result<String, String> {
+    let said = said.trim().trim_matches('"');
+    if said.is_empty() {
+        return Err("no folder or file named".into());
+    }
+    // Network shares and device paths can load remote content or run things on open.
+    if said.starts_with(r"\\") || said.starts_with("//") {
+        return Err("I don't open network or device paths".into());
+    }
+    let path = if let Some(known) = known_folder(conf, said) {
+        known
+    } else if std::path::Path::new(said).is_absolute() {
+        said.to_string()
+    } else {
+        crate::files::find_path(conf, said)
+            .ok_or_else(|| format!("couldn't find a folder or file called {said:?}"))?
+            .display()
+            .to_string()
+    };
+    let shell = path.starts_with("shell:");
+    if !shell {
+        let p = std::path::Path::new(&path);
+        if !p.exists() {
+            return Err(format!("{said:?} doesn't exist"));
+        }
+        let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase());
+        if p.is_file() && !ext.is_some_and(|e| OPENABLE.contains(&e.as_str())) {
+            return Err("I only open folders, documents, pictures, audio and video".into());
+        }
+        if crate::safety::is_secret(p) {
+            return Err("that holds credentials, so I won't open it".into());
+        }
+    }
+    // A folder goes to Explorer by name so a window always opens, whatever handler is set.
+    if shell || std::path::Path::new(&path).is_dir() {
+        Command::new("explorer.exe")
+            .arg(&path)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    } else {
+        shell_open(&path)?;
+    }
+    Ok(format!("opened {path}"))
+}
+
+// Config's pc_control_apps first, then (when `any`) Windows' own apps and the Start Menu. Voice
+// asks use `any`; the ambient agent and modes stay on the config list.
+pub fn launch_app(conf: &Value, name: &str, any: bool) -> String {
     let apps = conf["pc_control_apps"].as_object();
-    let target = apps.and_then(|apps| {
-        apps.iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case(name))
-            .and_then(|(_, path)| path.as_str())
-    });
+    let said = name.trim().to_lowercase();
+    let target = apps
+        .and_then(|apps| {
+            apps.iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .and_then(|(_, path)| path.as_str())
+        })
+        .map(str::to_string)
+        .or_else(|| {
+            if !any {
+                return None;
+            }
+            BUILTIN_APPS
+                .iter()
+                .find(|(n, _)| *n == said)
+                .map(|(_, exe)| exe.to_string())
+                .or_else(|| start_menu_app(&said))
+        });
     let Some(target) = target else {
         let mut allowed: Vec<&str> = apps
             .map(|a| a.keys().map(String::as_str).collect())
@@ -87,7 +225,11 @@ pub fn launch_app(conf: &Value, name: &str) -> String {
         } else {
             allowed.join(", ")
         };
-        return format!("{name:?} is not allowed. Configured apps: {allowed}");
+        return if any {
+            format!("couldn't find an app called {name:?}. Configured apps: {allowed}")
+        } else {
+            format!("{name:?} is not allowed. Configured apps: {allowed}")
+        };
     };
     // `start` is the shell's open verb, like Python's os.startfile.
     match Command::new("cmd")
@@ -314,10 +456,34 @@ mod tests {
     fn launch_app_refuses_names_outside_the_allowlist() {
         let conf = json!({"pc_control_apps": {"Spotify": "C:/x/Spotify.exe", "zen": "C:/z.exe"}});
         assert_eq!(
-            launch_app(&conf, "calc"),
+            launch_app(&conf, "calc", false),
             "\"calc\" is not allowed. Configured apps: Spotify, zen"
         );
-        assert!(launch_app(&json!({}), "x").ends_with("(none configured)"));
+        assert!(launch_app(&json!({}), "x", false).ends_with("(none configured)"));
+        assert!(launch_app(&json!({}), "zzz-no-such-app", true).starts_with("couldn't find"));
         assert!(media_control("explode").starts_with("unknown media action"));
+    }
+
+    #[test]
+    fn open_path_understands_folders_and_refuses_programs() {
+        let conf = json!({});
+        assert_eq!(
+            known_folder(&conf, "my Downloads folder"),
+            Some(format!(r"{}\Downloads", std::env::var("USERPROFILE").unwrap()))
+        );
+        assert_eq!(
+            known_folder(&conf, "the recycle bin"),
+            Some("shell:RecycleBinFolder".into())
+        );
+        assert_eq!(known_folder(&conf, "zzz"), None);
+        for refused in [
+            r"C:\Windows\System32\notepad.exe",
+            r"C:\Windows\win.ini",
+            r"\\server\share\x.pdf",
+        ] {
+            assert!(open_path(&conf, refused).is_err(), "{refused}");
+        }
+        assert!(open_path(&conf, r"C:\no\such\place").is_err());
+        assert!(open_path(&conf, " ").is_err());
     }
 }
