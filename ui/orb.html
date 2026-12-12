@@ -122,9 +122,9 @@
   #rail-state { font: 500 27px/1.15 var(--font-display); letter-spacing: -.012em;
     color: rgb(var(--mode-r), var(--mode-g), var(--mode-b)); }
   #rail-state-sub { color: var(--text-3); font-size: 13.5px; min-height: 21px; }
-  #chat-strip { width: min(640px, 100%); text-align: left; margin-top: 14px; min-height: 78px; max-height: 124px;
-    overflow: hidden; display: flex; flex-direction: column-reverse;
-    -webkit-mask-image: linear-gradient(180deg, transparent, #000 38%); mask-image: linear-gradient(180deg, transparent, #000 38%); }
+  #chat-strip { width: min(640px, 100%); text-align: left; margin-top: 14px; min-height: 78px; max-height: min(220px, 32vh);
+    overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column-reverse;
+    -webkit-mask-image: linear-gradient(180deg, transparent, #000 16px); mask-image: linear-gradient(180deg, transparent, #000 16px); }
   .strip-line { flex-shrink: 0; margin: 3px 0; }
   .strip-line .who { display: none; }
   .strip-line.user { color: var(--text-3); font-size: 13.5px; }
@@ -2204,7 +2204,7 @@ function _renderScreenMemory(conf, container) {
   orbWrap.style.cssText = 'display:flex; align-items:center; gap:8px; margin-bottom:10px; cursor:pointer;';
   const orbToggle = document.createElement('input');
   orbToggle.type = 'checkbox';
-  orbToggle.checked = conf.cursor_orb === true;
+  orbToggle.checked = conf.cursor_orb !== false;
   const orbText = document.createElement('span');
   orbText.className = 'settings-field-label';
   orbText.textContent = 'Orb that follows the cursor (glows gold when you highlight text)';

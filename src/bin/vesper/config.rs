@@ -15,6 +15,9 @@ pub fn load() -> Value {
         // Alt+Space is usually taken by Raycast or PowerToys Run.
         "quickbar_hotkey": "ctrl+alt+space",
         "selection_hotkey": "ctrl+alt+e",
+        // The cursor orb is on unless switched off; the hotkey hides or shows it for the session.
+        "cursor_orb": true,
+        "orb_hotkey": "ctrl+alt+o",
         "killswitch_voice_phrases": ["stand down", "pause yourself", "resume duties"],
         "filesearch_roots": [],
         "filesearch_denylist": [

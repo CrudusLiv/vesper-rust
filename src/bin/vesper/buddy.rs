@@ -365,6 +365,7 @@ fn run() {
     let mut last = Instant::now();
     let mut checked = Instant::now() - Duration::from_secs(60);
     let mut enabled = false;
+    let (mut hotkey, mut key_was_down, mut hidden) = (None, false, false);
     let mut shown = false;
     let mut pos = (0.0, 0.0);
     let mut clicks = Clicks {
@@ -380,24 +381,34 @@ fn run() {
             }
         }
         if checked.elapsed() > Duration::from_secs(2) {
-            let want = crate::config::load()["cursor_orb"]
-                .as_bool()
-                .unwrap_or(false);
+            let conf = crate::config::load();
+            let want = conf["cursor_orb"].as_bool().unwrap_or(true);
             if want != enabled {
                 crate::logfile::line(&format!("cursor orb: {}", if want { "on" } else { "off" }));
             }
             enabled = want;
+            hotkey = crate::keys::combo(conf["orb_hotkey"].as_str().unwrap_or(""));
             checked = Instant::now();
         }
+        // The hotkey hides or shows the orb until it is pressed again (or Vesper restarts).
+        if let Some((mods, key)) = hotkey {
+            let down = crate::keys::mods_held(mods) && unsafe { GetAsyncKeyState(key as i32) } < 0;
+            if down && !key_was_down {
+                hidden = !hidden;
+            }
+            key_was_down = down;
+        }
         // Out of the way of games and full-screen video, and while Vesper is paused.
-        let off =
-            !enabled || crate::config::paused() || crate::heartbeat::BUSY.load(Ordering::Relaxed);
+        let off = hidden
+            || !enabled
+            || crate::config::paused()
+            || crate::heartbeat::BUSY.load(Ordering::Relaxed);
         if off {
             if shown {
                 canvas.show(false);
                 shown = false;
             }
-            thread::sleep(Duration::from_millis(250));
+            thread::sleep(Duration::from_millis(50));
             continue;
         }
         let mut cursor = POINT::default();

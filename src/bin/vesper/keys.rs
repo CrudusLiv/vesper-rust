@@ -61,7 +61,7 @@ pub fn combo(name: &str) -> Option<(u32, u32)> {
     Some((mods, key))
 }
 
-fn mods_held(mods: u32) -> bool {
+pub fn mods_held(mods: u32) -> bool {
     let down = |vk: i32| unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000 != 0;
     (mods & CTRL == 0 || down(0x11))
         && (mods & ALT == 0 || down(0x12))

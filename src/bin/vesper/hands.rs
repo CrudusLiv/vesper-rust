@@ -836,7 +836,11 @@ fn bounds_text(b: [i32; 4]) -> String {
 }
 
 const MAX_SELECTION: i32 = 4000;
-const NO_HIGHLIGHT: &str = "no highlighted text found in the window in front. Some apps, browsers especially, only share a selection once accessibility is on; the user can copy it instead";
+fn no_highlight(why: &str) -> String {
+    format!(
+        "no highlighted text found ({why}). Some apps, browsers especially, only share a selection once accessibility is on; the user can copy it instead"
+    )
+}
 
 // The text highlighted in the window in front, read through UI Automation: no clipboard, no keys.
 // Refuses what resolve refuses, password fields, and focus that isn't in the front window.
@@ -845,23 +849,49 @@ pub fn selected_text() -> Result<String, String> {
     let auto = automation()?;
     let err = |e: windows::core::Error| e.to_string();
     unsafe {
-        let el = auto.GetFocusedElement().map_err(err)?;
+        let mut el = auto.GetFocusedElement().map_err(err)?;
         let pid = el.CurrentProcessId().map_err(err)?;
         let owner = crate::sense::exe_name(pid as u32).unwrap_or_default();
-        if owner.to_lowercase() != win.exe || el.CurrentIsPassword().is_ok_and(|p| p.as_bool()) {
-            return Err(NO_HIGHLIGHT.into());
+        if owner.to_lowercase() != win.exe {
+            return Err(no_highlight(&format!(
+                "focus is in {owner}, the window in front is {}",
+                win.exe
+            )));
         }
-        let pattern = el
-            .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
-            .map_err(|_| NO_HIGHLIGHT.to_string())?;
-        let ranges = pattern.GetSelection().map_err(err)?;
+        if el.CurrentIsPassword().is_ok_and(|p| p.as_bool()) {
+            return Err(no_highlight("password field"));
+        }
+        // The focused element is often a child of the text control (a web page's document, an
+        // editor's pane), so look a few levels up for the one that holds the selection.
+        let walker = auto.ControlViewWalker().map_err(err)?;
+        let mut pattern = None;
+        for _ in 0..6 {
+            pattern = el
+                .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                .ok();
+            if pattern.is_some() {
+                break;
+            }
+            match walker.GetParentElement(&el) {
+                Ok(parent) => el = parent,
+                Err(_) => break,
+            }
+        }
+        let pattern =
+            pattern.ok_or_else(|| no_highlight(&format!("{} has no text control", win.exe)))?;
+        let ranges = pattern
+            .GetSelection()
+            .map_err(|e| no_highlight(&format!("{} won't share a selection: {e}", win.exe)))?;
         let mut out = String::new();
         for i in 0..ranges.Length().map_err(err)? {
             let range = ranges.GetElement(i).map_err(err)?;
             out.push_str(&range.GetText(MAX_SELECTION).map_err(err)?.to_string());
         }
         if out.trim().is_empty() {
-            return Err(NO_HIGHLIGHT.into());
+            return Err(no_highlight(&format!(
+                "{}: the selection is empty",
+                win.exe
+            )));
         }
         Ok(out)
     }

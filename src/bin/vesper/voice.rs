@@ -103,8 +103,39 @@ const GREETINGS: &[&str] = &["hey", "hi", "okay", "ok", "yo"];
 const FOLLOW_UP: Duration = Duration::from_secs(8);
 const SPOKEN_ECHO: Duration = Duration::from_millis(800);
 
-// What follows "hey Vesper" in `heard` if it opens that way (empty for a bare wake phrase).
-fn after_wake(heard: &str) -> Option<String> {
+// The word after "hey": `wakeword_keyword` in config.json, "vesper" unless changed.
+fn wake_name() -> String {
+    config::load()["wakeword_keyword"]
+        .as_str()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "vesper".into())
+}
+
+// Whisper often hears a name a letter or two off ("vesber", "jesper"), so a near miss counts.
+fn same_name(heard: &str, name: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (heard.chars().collect(), name.chars().collect());
+    let allowed = match b.len() {
+        0..=3 => 0,
+        4..=5 => 1,
+        _ => 2,
+    };
+    // Edit distance, one row at a time.
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut diag = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let up = row[j + 1];
+            row[j + 1] = (up + 1).min(row[j] + 1).min(diag + usize::from(x != y));
+            diag = up;
+        }
+    }
+    row[b.len()] <= allowed
+}
+
+// What follows "hey <name>" in `heard` if it opens that way (empty for a bare wake phrase).
+fn after_wake(heard: &str, name: &str) -> Option<String> {
     let words: Vec<&str> = heard.split_whitespace().collect();
     let plain = |w: &str| {
         w.trim_matches(|c: char| !c.is_alphanumeric())
@@ -113,7 +144,7 @@ fn after_wake(heard: &str) -> Option<String> {
     let at = (0..3).find(|&i| {
         i + 1 < words.len()
             && GREETINGS.contains(&plain(words[i]).as_str())
-            && plain(words[i + 1]) == "vesper"
+            && same_name(&plain(words[i + 1]), name)
     })?;
     let rest = words[at + 2..].join(" ");
     Some(
@@ -255,7 +286,7 @@ fn wake_session(ctx: &WhisperContext, send: &dyn Fn(VoiceEvent)) -> Result<(), S
         if awaiting.take().is_some_and(|t| t.elapsed() < FOLLOW_UP) {
             send(VoiceEvent::HeardWake(heard));
         } else {
-            match after_wake(&heard) {
+            match after_wake(&heard, &wake_name()) {
                 Some(command) if command.is_empty() => {
                     send(VoiceEvent::Listening);
                     awaiting = Some(Instant::now());
@@ -311,6 +342,10 @@ fn transcribe(ctx: &WhisperContext, audio: &[f32]) -> Result<String, String> {
     let mut state = ctx.create_state().map_err(|e| e.to_string())?;
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     params.set_language(Some("en"));
+    // Spelling hint, so her name isn't heard as some common word. Not the wake phrase itself, which
+    // Whisper might echo back on a mumble.
+    let hint = format!("Names: {}.", wake_name());
+    params.set_initial_prompt(&hint);
     params.set_print_progress(false);
     params.set_print_realtime(false);
     params.set_print_timestamps(false);
@@ -392,20 +427,34 @@ mod wake_tests {
 
     #[test]
     fn the_wake_phrase_opens_an_utterance_and_the_rest_is_the_request() {
+        let wake = |heard: &str| after_wake(heard, "vesper");
         assert_eq!(
-            after_wake("Hey, Vesper. What's the time?").as_deref(),
+            wake("Hey, Vesper. What's the time?").as_deref(),
             Some("What's the time?")
         );
-        assert_eq!(after_wake("okay vesper").as_deref(), Some(""));
+        assert_eq!(wake("okay vesper").as_deref(), Some(""));
         assert_eq!(
-            after_wake("Hi Vesper, open spotify").as_deref(),
+            wake("Hi Vesper, open spotify").as_deref(),
             Some("open spotify")
         );
+        // Whisper's near misses still wake her; other words don't.
+        assert_eq!(
+            wake("Hey Jesper, open spotify").as_deref(),
+            Some("open spotify")
+        );
+        assert_eq!(wake("hey vesber").as_deref(), Some(""));
+        assert_eq!(wake("hey whisper"), None);
         // Only at the start: mentioning her in passing doesn't wake her.
-        assert_eq!(after_wake("I told her hey vesper is a nice name"), None);
-        assert_eq!(after_wake("vesper what time is it"), None);
-        assert_eq!(after_wake("hey there"), None);
-        assert_eq!(after_wake(""), None);
+        assert_eq!(wake("I told her hey vesper is a nice name"), None);
+        assert_eq!(wake("vesper what time is it"), None);
+        assert_eq!(wake("hey there"), None);
+        assert_eq!(wake(""), None);
+        // Another name works too, and short ones must match exactly.
+        assert_eq!(
+            after_wake("hey Jarvis, lights", "jarvis").as_deref(),
+            Some("lights")
+        );
+        assert_eq!(after_wake("hey bob", "tom"), None);
     }
 
     #[test]
