@@ -164,8 +164,9 @@ fn look_for_highlight() {
     }
     thread::spawn(|| {
         thread::sleep(Duration::from_millis(150));
-        if crate::hands::selected_text().is_ok() {
-            LIT_UNTIL.store(now_ms() + LIT_MS, Ordering::Relaxed);
+        match crate::hands::selected_text() {
+            Ok(_) => LIT_UNTIL.store(now_ms() + LIT_MS, Ordering::Relaxed),
+            Err(why) => crate::logfile::line(&format!("cursor orb: no highlight ({why})")),
         }
         CHECKING.store(false, Ordering::Relaxed);
     });
@@ -379,9 +380,13 @@ fn run() {
             }
         }
         if checked.elapsed() > Duration::from_secs(2) {
-            enabled = crate::config::load()["cursor_orb"]
+            let want = crate::config::load()["cursor_orb"]
                 .as_bool()
                 .unwrap_or(false);
+            if want != enabled {
+                crate::logfile::line(&format!("cursor orb: {}", if want { "on" } else { "off" }));
+            }
+            enabled = want;
             checked = Instant::now();
         }
         // Out of the way of games and full-screen video, and while Vesper is paused.
