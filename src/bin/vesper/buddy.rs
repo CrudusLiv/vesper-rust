@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC,
-    ReleaseDC, SelectObject,
+    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, ReleaseDC,
+    SelectObject,
 };
 use windows::Win32::Media::timeBeginPeriod;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -23,11 +23,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetDoubleClickTime, VK_LBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetSystemMetrics, MA_NOACTIVATE, MSG, PM_REMOVE, PeekMessageW, RegisterClassW,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE,
-    SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
-    WM_MOUSEACTIVATE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetSystemMetrics,
+    MA_NOACTIVATE, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE,
+    ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WM_MOUSEACTIVATE, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
 
@@ -112,7 +112,8 @@ fn render(out: &mut [u32], size: usize, t: f32, state: u8, lit: bool) {
             // Core: lit from the upper left so it reads as a sphere.
             let edge = ((core - d) / 1.5 + 0.5).clamp(0.0, 1.0);
             if edge > 0.0 {
-                let shine = (1.0 - ((dx + core * 0.35).hypot(dy + core * 0.35) / core)).clamp(0.0, 1.0);
+                let shine =
+                    (1.0 - ((dx + core * 0.35).hypot(dy + core * 0.35) / core)).clamp(0.0, 1.0);
                 let tint = col.map(|c| c + (255.0 - c) * 0.55 * shine);
                 over(&mut px, tint, 0.95 * edge);
             }
@@ -128,7 +129,11 @@ fn render(out: &mut [u32], size: usize, t: f32, state: u8, lit: bool) {
                     for k in 0..3 {
                         let a = t * 3.2 + k as f32 * 2.094;
                         let (cx, cy) = (core * 1.75 * a.cos(), core * 1.75 * a.sin());
-                        over(&mut px, col, 0.9 * bump((dx - cx).hypot(dy - cy), 0.0, 2.6 * unit));
+                        over(
+                            &mut px,
+                            col,
+                            0.9 * bump((dx - cx).hypot(dy - cy), 0.0, 2.6 * unit),
+                        );
                     }
                 }
                 LISTENING => {
@@ -143,10 +148,8 @@ fn render(out: &mut [u32], size: usize, t: f32, state: u8, lit: bool) {
             }
             let a = px[3].min(255.0);
             let byte = |v: f32| v.min(a).round() as u32;
-            out[y * size + x] = (a.round() as u32) << 24
-                | byte(px[0]) << 16
-                | byte(px[1]) << 8
-                | byte(px[2]);
+            out[y * size + x] =
+                (a.round() as u32) << 24 | byte(px[0]) << 16 | byte(px[1]) << 8 | byte(px[2]);
         }
     }
 }
@@ -236,7 +239,11 @@ impl Canvas {
             // Layered + transparent: clicks fall through. Tool window: no taskbar button, and
             // hands.rs leaves it out of the window list.
             let hwnd = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                WS_EX_TOPMOST
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_LAYERED
+                    | WS_EX_TRANSPARENT,
                 w!("VesperCursorOrb"),
                 w!("Vesper cursor orb"),
                 WS_POPUP,
@@ -372,13 +379,14 @@ fn run() {
             }
         }
         if checked.elapsed() > Duration::from_secs(2) {
-            enabled = crate::config::load()["cursor_orb"].as_bool().unwrap_or(false);
+            enabled = crate::config::load()["cursor_orb"]
+                .as_bool()
+                .unwrap_or(false);
             checked = Instant::now();
         }
         // Out of the way of games and full-screen video, and while Vesper is paused.
-        let off = !enabled
-            || crate::config::paused()
-            || crate::heartbeat::BUSY.load(Ordering::Relaxed);
+        let off =
+            !enabled || crate::config::paused() || crate::heartbeat::BUSY.load(Ordering::Relaxed);
         if off {
             if shown {
                 canvas.show(false);

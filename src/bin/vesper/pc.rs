@@ -469,7 +469,10 @@ mod tests {
         let conf = json!({});
         assert_eq!(
             known_folder(&conf, "my Downloads folder"),
-            Some(format!(r"{}\Downloads", std::env::var("USERPROFILE").unwrap()))
+            Some(format!(
+                r"{}\Downloads",
+                std::env::var("USERPROFILE").unwrap()
+            ))
         );
         assert_eq!(
             known_folder(&conf, "the recycle bin"),
