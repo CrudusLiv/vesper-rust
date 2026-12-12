@@ -256,7 +256,11 @@ fn wake_session(ctx: &WhisperContext, send: &dyn Fn(VoiceEvent)) -> Result<(), S
         )
         .map_err(|e| e.to_string())?;
     stream.play().map_err(|e| e.to_string())?;
-    let threshold = config::load()["wake_threshold"].as_f64().unwrap_or(0.02) as f32;
+    // Loudness is 0 to 1, so a typo like 10 would make nothing count as speech: use the default.
+    let threshold = config::load()["wake_threshold"]
+        .as_f64()
+        .filter(|t| (0.005..=0.1).contains(t))
+        .unwrap_or(0.02) as f32;
     let mut segmenter = Segmenter::new(threshold, rate as usize);
     let mut mute_until = Instant::now();
     let mut awaiting: Option<Instant> = None;

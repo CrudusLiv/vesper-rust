@@ -6,7 +6,7 @@
 // itself beyond checking that one exists, and keeps nothing.
 use std::ffi::c_void;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,11 +23,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetDoubleClickTime, VK_LBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetSystemMetrics,
-    MA_NOACTIVATE, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE,
-    ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WM_MOUSEACTIVATE, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CURSORINFO, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorInfo, GetCursorPos,
+    GetSystemMetrics, IDC_IBEAM, LoadCursorW, MA_NOACTIVATE, MSG, PM_REMOVE, PeekMessageW,
+    RegisterClassW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
+    WM_MOUSEACTIVATE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
 
@@ -45,7 +46,6 @@ const SPEAKING: u8 = 3;
 static STATE: AtomicU8 = AtomicU8::new(IDLE);
 // When the gold light goes out, in ms since the first call; 0 for not lit.
 static LIT_UNTIL: AtomicU64 = AtomicU64::new(0);
-static CHECKING: AtomicBool = AtomicBool::new(false);
 
 fn now_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
@@ -156,26 +156,25 @@ fn render(out: &mut [u32], size: usize, t: f32, state: u8, lit: bool) {
 
 // ---------- highlight watching ----------
 
-// After a drag or double click ends, look (off this thread: UI Automation can be slow) for a
-// highlight in the window in front, and light the orb if there is one.
-fn look_for_highlight() {
-    if CHECKING.swap(true, Ordering::Relaxed) {
-        return;
+// Whether the pointer is the text I-beam. A drag or double click that starts on one is a text
+// selection, in any app, including ones (Discord, VS Code's editor) that won't share what is
+// selected, so the glow doesn't depend on reading it.
+fn over_text() -> bool {
+    let mut info = CURSORINFO {
+        cbSize: size_of::<CURSORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        GetCursorInfo(&mut info).is_ok()
+            && LoadCursorW(None, IDC_IBEAM).is_ok_and(|c| c == info.hCursor)
     }
-    thread::spawn(|| {
-        thread::sleep(Duration::from_millis(150));
-        match crate::hands::selected_text() {
-            Ok(_) => LIT_UNTIL.store(now_ms() + LIT_MS, Ordering::Relaxed),
-            Err(why) => crate::logfile::line(&format!("cursor orb: no highlight ({why})")),
-        }
-        CHECKING.store(false, Ordering::Relaxed);
-    });
 }
 
 // ponytail: only mouse selections are noticed (drag, double or triple click), not shift+arrows or
 // ctrl+A. The ctrl+alt+e key and the highlighted_text tool still work for those.
 struct Clicks {
     down: Option<POINT>,
+    on_text: bool,
     last_up: Option<(POINT, Instant)>,
 }
 
@@ -185,6 +184,7 @@ impl Clicks {
         match (down, self.down) {
             (true, None) => {
                 self.down = Some(now);
+                self.on_text = over_text();
                 // A new click usually drops the old highlight.
                 LIT_UNTIL.store(0, Ordering::Relaxed);
             }
@@ -195,8 +195,8 @@ impl Clicks {
                     at.elapsed() < Duration::from_millis(unsafe { GetDoubleClickTime() }.into())
                         && !far(p, now, 5)
                 });
-                if dragged || double {
-                    look_for_highlight();
+                if (dragged || double) && self.on_text {
+                    LIT_UNTIL.store(now_ms() + LIT_MS, Ordering::Relaxed);
                 }
                 self.last_up = Some((now, Instant::now()));
             }
@@ -370,6 +370,7 @@ fn run() {
     let mut pos = (0.0, 0.0);
     let mut clicks = Clicks {
         down: None,
+        on_text: false,
         last_up: None,
     };
     loop {
