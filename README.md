@@ -110,6 +110,10 @@ Vesper reads windows through Windows' own accessibility tree and OCR, points wit
 | `screen_memory` | OCR of the front window every `screen_memory_minutes` into a local search store, kept `screen_memory_days` |
 | `clipboard_history` | the last 25 copies, in memory only; key-like entries are hidden from the model |
 | `wake_word` | say "hey Vesper" instead of holding the talk key; the mic stays open, speech is processed on this PC |
+| `wakeword_keyword` | the word after "hey" (default `vesper`); near misses in speech-to-text still count |
+| `wake_threshold` | mic loudness that counts as speech, 0.005 to 0.1 (default 0.02); anything outside that is ignored |
+| `wake_train` / `wake_aliases` | Settings → Wake word → Train on my voice: say "hey Vesper" 8 times and the way speech-to-text writes it in your voice is saved to `wake_aliases`. Only that phrase is kept, nothing is acted on meanwhile |
+| `cursor_orb` / `orb_hotkey` | the orb that trails the pointer (on by default) and the key that hides or shows it for the session (default `ctrl+alt+o`). It glows gold for 8 s after you drag, double click or select with shift+arrows / ctrl+A |
 | `phone_webhook_url` | a Discord webhook or `https://ntfy.sh/<topic>`; timers and spoken lines are sent there after you've been away `phone_after_minutes` |
 | `modes` | named routines, e.g. `{"work": {"open": ["code"], "volume": 30, "minimize_all": true}}` |
 

@@ -636,6 +636,8 @@ const SETTINGS_ALLOWED: &[&str] = &[
     "clipboard_history",
     "wake_word",
     "wake_threshold",
+    "wake_train",
+    "wake_aliases",
     "phone_webhook_url",
     "phone_after_minutes",
     "auto_update",
@@ -646,7 +648,7 @@ const SETTINGS_ALLOWED: &[&str] = &[
 ];
 
 // Writes one key into %APPDATA%\Vesper\config.json, keeping everything else; never over a corrupt file.
-fn save_setting(key: &str, value: &Value) -> Result<(), String> {
+pub fn save_setting(key: &str, value: &Value) -> Result<(), String> {
     let path = crate::data_dir().join("config.json");
     let mut user: Value = match std::fs::read_to_string(&path) {
         Ok(text) => serde_json::from_str(&text)

@@ -49,11 +49,8 @@ pub fn spawn(auto: bool, notify: impl Fn(String) + Send + 'static) {
                         }
                     }
                     Ok(Some(url)) => {
-                        // A toast too, even with the window open: this is news worth seeing.
-                        let announce = |text: &str| {
-                            notify(text.into());
-                            crate::toast::show("Vesper update", text);
-                        };
+                        // The Notice also toasts when the window is hidden (main.rs), so no toast here.
+                        let announce = |text: &str| notify(text.into());
                         announce("Update available. Downloading it now.");
                         match download(&url, &exe).and_then(|zip| apply(&zip, &exe)) {
                             Ok(()) => {

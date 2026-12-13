@@ -842,6 +842,34 @@ fn no_highlight(why: &str) -> String {
     )
 }
 
+// Electron and WebView2 apps (VS Code's panels, Discord) run their pages in a helper process, so
+// focus can be in another exe yet still inside the front window. It is, when walking up from the
+// focused element reaches that window; focus in an unrelated app never does.
+fn inside_front_window(auto: &IUIAutomation, el: &IUIAutomationElement, win: &Win) -> bool {
+    unsafe {
+        let (Ok(front), Ok(walker)) = (
+            auto.ElementFromHandle(hwnd(win.hwnd)),
+            auto.ControlViewWalker(),
+        ) else {
+            return false;
+        };
+        let mut up = el.clone();
+        for _ in 0..40 {
+            if auto
+                .CompareElements(&up, &front)
+                .is_ok_and(|same| same.as_bool())
+            {
+                return true;
+            }
+            match walker.GetParentElement(&up) {
+                Ok(parent) => up = parent,
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+}
+
 // The text highlighted in the window in front, read through UI Automation: no clipboard, no keys.
 // Refuses what resolve refuses, password fields, and focus that isn't in the front window.
 pub fn selected_text() -> Result<String, String> {
@@ -852,7 +880,7 @@ pub fn selected_text() -> Result<String, String> {
         let mut el = auto.GetFocusedElement().map_err(err)?;
         let pid = el.CurrentProcessId().map_err(err)?;
         let owner = crate::sense::exe_name(pid as u32).unwrap_or_default();
-        if owner.to_lowercase() != win.exe {
+        if owner.to_lowercase() != win.exe && !inside_front_window(&auto, &el, &win) {
             return Err(no_highlight(&format!(
                 "focus is in {owner}, the window in front is {}",
                 win.exe

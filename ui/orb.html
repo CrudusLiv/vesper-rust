@@ -2262,6 +2262,32 @@ function _renderWakeWord(conf, container) {
   container.appendChild(wrap);
   toggle.addEventListener('change', () => _saveSetting('wake_word', toggle.checked, hint));
   _appendField(container, conf, { key: 'wake_threshold', label: 'Mic loudness that counts as speech (0.005 to 0.1; raise it in a noisy room)', type: 'number' });
+
+  // Training: say "hey Vesper" 8 times; the way speech-to-text writes it in your voice is remembered.
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:10px 0;';
+  const trainBtn = document.createElement('button');
+  trainBtn.type = 'button';
+  trainBtn.className = 'pill-btn';
+  trainBtn.textContent = 'Train on my voice';
+  trainBtn.title = 'Opens the mic for up to 2 minutes: say "hey Vesper" 8 times. Only that phrase is kept; nothing is acted on meanwhile.';
+  const forgetBtn = document.createElement('button');
+  forgetBtn.type = 'button';
+  forgetBtn.className = 'pill-btn';
+  forgetBtn.textContent = 'Forget learned phrases';
+  const learned = document.createElement('span');
+  learned.className = 'settings-save-hint';
+  const showLearned = list => { learned.textContent = list.length ? 'Learned: ' + list.join(', ') : 'Nothing learned yet'; };
+  showLearned(Array.isArray(conf.wake_aliases) ? conf.wake_aliases : []);
+  row.append(trainBtn, forgetBtn, learned);
+  container.appendChild(row);
+  trainBtn.addEventListener('click', async () => {
+    const ok = await _saveSetting('wake_train', true, null);
+    learned.textContent = ok ? 'Listening: say "hey Vesper" 8 times (a notification confirms each)' : 'could not start';
+  });
+  forgetBtn.addEventListener('click', async () => {
+    if (await _saveSetting('wake_aliases', [], null)) showLearned([]);
+  });
 }
 
 // Curated "Activity awareness" group appended to the Cfg tab: an enable toggle

@@ -20,15 +20,16 @@ use windows::Win32::Media::timeBeginPeriod;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetDoubleClickTime, VK_LBUTTON,
+    GetAsyncKeyState, GetDoubleClickTime, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_END, VK_HOME,
+    VK_LBUTTON, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CURSORINFO, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorInfo, GetCursorPos,
-    GetSystemMetrics, IDC_IBEAM, LoadCursorW, MA_NOACTIVATE, MSG, PM_REMOVE, PeekMessageW,
-    RegisterClassW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-    SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
-    WM_MOUSEACTIVATE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, IDC_IBEAM, LoadCursorW,
+    MA_NOACTIVATE, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE,
+    ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WM_MOUSEACTIVATE, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
 
@@ -170,16 +171,39 @@ fn over_text() -> bool {
     }
 }
 
-// ponytail: only mouse selections are noticed (drag, double or triple click), not shift+arrows or
-// ctrl+A. The ctrl+alt+e key and the highlighted_text tool still work for those.
+// A key chord that selects text: shift with an arrow, home, end or page key, or ctrl+A.
+fn selecting_keys() -> bool {
+    let down = |vk: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0;
+    let moves = [
+        VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_HOME, VK_END, VK_PRIOR, VK_NEXT,
+    ];
+    (down(VK_SHIFT) && moves.into_iter().any(down))
+        || (down(VK_CONTROL) && !down(VK_MENU) && down(VIRTUAL_KEY(u16::from(b'A'))))
+}
+
+// Explorer uses the same keys to select files, which isn't text.
+fn in_explorer() -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&raw mut pid)) };
+    crate::sense::exe_name(pid).is_some_and(|exe| exe.eq_ignore_ascii_case("explorer.exe"))
+}
+
+// ponytail: the keys can't tell text from other selections (a spreadsheet's cells also glow), only
+// Explorer is excluded. The I-beam check is what keeps mouse selections exact.
 struct Clicks {
     down: Option<POINT>,
     on_text: bool,
     last_up: Option<(POINT, Instant)>,
+    keys: bool,
 }
 
 impl Clicks {
     fn update(&mut self, now: POINT) {
+        let keys = selecting_keys();
+        if keys && !self.keys && !in_explorer() {
+            LIT_UNTIL.store(now_ms() + LIT_MS, Ordering::Relaxed);
+        }
+        self.keys = keys;
         let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
         match (down, self.down) {
             (true, None) => {
@@ -372,6 +396,7 @@ fn run() {
         down: None,
         on_text: false,
         last_up: None,
+        keys: false,
     };
     loop {
         let mut msg = MSG::default();

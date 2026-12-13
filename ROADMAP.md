@@ -22,6 +22,7 @@ Ticked items are done.
 ## Tier 3: bigger pieces
 
 - [x] **Wake word** ("hey Vesper") alongside push-to-talk: opt-in `wake_word`, local Whisper on loudness-cut utterances, silent while she speaks or you hold the talk key, can't approve cards. Untested by ear: tune `wake_threshold` for your room
+- [x] **Wake word training**: Settings → Wake word → Train on my voice. Say "hey Vesper" 8 times (or 2 minutes pass); phrases close to it are saved as `wake_aliases` and wake her from then on. Also fuzzy name matching, `wakeword_keyword`, and `wake_threshold` is ignored outside 0.005 to 0.1. Untested by ear
 - [~] **Phone bridge**: one-way push done (`phone_webhook_url`: a Discord webhook or ntfy.sh topic gets timers and spoken lines when you're away). Replies from the phone need a bot account and token, not built
 - [x] **Clipboard history by voice**: opt-in `clipboard_history`, last 25 copies in memory only, skips password-manager copies, hides key-like entries from the model; `clipboard_history`, `restore_clipboard`
 
@@ -52,10 +53,11 @@ Ticked items are done.
 
 ## Cursor orb
 - [x] **Orb that follows the cursor**: opt-in `cursor_orb` (Settings, under Screen memory). A click-through, always-on-top glowing orb eases after the pointer, changes look while Vesper listens, thinks or speaks, hides in full-screen apps and while paused. Own code, written after seeing how EricTechPro/jarvis does it (that repo is AGPL, so nothing was copied)
-- [x] **Sees what you highlight**: after a drag or double click the orb checks (UI Automation, no clipboard) and glows gold for 8 s; `highlighted_text` reads it for "explain this / fix that". Never reads password fields, password managers or private windows
-- [ ] Highlights made with the keyboard (shift+arrows, ctrl+A) don't light the orb; `highlighted_text` and ctrl+alt+e still work
-- [ ] Browsers often hide selections until accessibility is on; then use ctrl+alt+e
-- [ ] Not yet: clicking the orb to ask about the highlight, or a speech bubble beside it
+- [x] **Sees what you highlight**: a drag or double click that starts on the text I-beam (any app, no reading needed), or shift+arrows / ctrl+A (not in Explorer), lights the orb gold for 8 s; `highlighted_text` reads it for "explain this / fix that". Never reads password fields, password managers or private windows
+- [x] **Orb hotkey**: `orb_hotkey` (default ctrl+alt+o) hides or shows the orb for the session
+- [x] **`highlighted_text` in Electron / WebView2 apps** (VS Code panels, Discord): focus in a helper process counts when it sits inside the front window
+- [ ] Browsers often hide selections until accessibility is on; VS Code's editor needs screen reader mode; Discord shares nothing. Then use ctrl+alt+e
+- [ ] Skipped on purpose: clicking the orb to ask about the highlight, or a speech bubble. The orb is click-through and eases away from the pointer, and a click would drop the selection; ctrl+alt+e already does it
 
 ## Hands (Jarvis-style) and the overlay
 - [x] **Hands**: `front_window`, `read_window`, `screenshot`, `find_on_screen` (read); `click_control`, `fill_control`, `type_text` (act); `safety.rs` rules; every act path verifies the window is in front and asks for risky buttons and newlines

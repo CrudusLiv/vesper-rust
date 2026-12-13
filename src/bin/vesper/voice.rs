@@ -114,13 +114,17 @@ fn wake_name() -> String {
 
 // Whisper often hears a name a letter or two off ("vesber", "jesper"), so a near miss counts.
 fn same_name(heard: &str, name: &str) -> bool {
-    let (a, b): (Vec<char>, Vec<char>) = (heard.chars().collect(), name.chars().collect());
-    let allowed = match b.len() {
+    let allowed = match name.chars().count() {
         0..=3 => 0,
         4..=5 => 1,
         _ => 2,
     };
-    // Edit distance, one row at a time.
+    edit_distance(heard, name) <= allowed
+}
+
+// Edit distance, one row at a time.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, x) in a.iter().enumerate() {
         let mut diag = row[0];
@@ -131,26 +135,94 @@ fn same_name(heard: &str, name: &str) -> bool {
             diag = up;
         }
     }
-    row[b.len()] <= allowed
+    row[b.len()]
+}
+
+fn plain(word: &str) -> String {
+    word.trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
 }
 
 // What follows "hey <name>" in `heard` if it opens that way (empty for a bare wake phrase).
-fn after_wake(heard: &str, name: &str) -> Option<String> {
+// `aliases` are phrases Whisper is known to write for this user's "hey <name>" (see training).
+fn after_wake(heard: &str, name: &str, aliases: &[String]) -> Option<String> {
     let words: Vec<&str> = heard.split_whitespace().collect();
-    let plain = |w: &str| {
-        w.trim_matches(|c: char| !c.is_alphanumeric())
-            .to_lowercase()
-    };
-    let at = (0..3).find(|&i| {
-        i + 1 < words.len()
-            && GREETINGS.contains(&plain(words[i]).as_str())
-            && same_name(&plain(words[i + 1]), name)
+    let low: Vec<String> = words.iter().map(|w| plain(w)).collect();
+    let (at, len) = (0..3).find_map(|i| {
+        if i + 1 < words.len()
+            && GREETINGS.contains(&low[i].as_str())
+            && same_name(&low[i + 1], name)
+        {
+            return Some((i, 2));
+        }
+        aliases.iter().find_map(|alias| {
+            let n = alias.split(' ').count();
+            (low.get(i..i + n)?.join(" ") == *alias).then_some((i, n))
+        })
     })?;
-    let rest = words[at + 2..].join(" ");
+    let rest = words[at + len..].join(" ");
     Some(
         rest.trim_start_matches(|c: char| !c.is_alphanumeric())
             .to_string(),
     )
+}
+
+// ---- Training: `wake_train` in config.json (the Settings button). While it is on, nothing is acted
+// on; each short utterance close to "hey <name>" is saved as an alias, so the way Whisper writes
+// the name in this voice counts from then on. Only that phrase is kept: no other transcript is
+// stored or logged. It switches itself off after TRAIN_SAMPLES phrases or TRAIN_FOR.
+const TRAIN_SAMPLES: usize = 8;
+const TRAIN_FOR: Duration = Duration::from_secs(120);
+const MAX_ALIASES: usize = 20;
+
+fn aliases() -> Vec<String> {
+    config::load()["wake_aliases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| a.as_str().map(str::to_string))
+        .collect()
+}
+
+// The phrase to remember for `heard`, if it is short and near enough "hey <name>".
+fn alias_candidate(heard: &str, name: &str) -> Option<String> {
+    let words: Vec<String> = heard
+        .split_whitespace()
+        .map(plain)
+        .filter(|w| !w.is_empty())
+        .collect();
+    let phrase = words.join(" ");
+    let target = format!("hey {name}");
+    (!words.is_empty() && words.len() <= 3 && edit_distance(&phrase, &target) <= target.len() / 2)
+        .then_some(phrase)
+}
+
+// Handles one utterance in training; true once training is over.
+fn train(heard: &str, taught: &mut usize, started: Instant) -> bool {
+    let name = wake_name();
+    if let Some(phrase) = alias_candidate(heard, &name) {
+        *taught += 1;
+        let mut all = aliases();
+        // Already understood without help (or already learned): counts, adds nothing.
+        if after_wake(&phrase, &name, &all).is_none() && all.len() < MAX_ALIASES {
+            all.push(phrase);
+            let _ = crate::server::save_setting("wake_aliases", &serde_json::json!(all));
+        }
+        crate::toast::show(
+            "Vesper",
+            &format!("Heard it ({taught} of {TRAIN_SAMPLES}). Say \"hey {name}\" again."),
+        );
+    }
+    let done = *taught >= TRAIN_SAMPLES || started.elapsed() > TRAIN_FOR;
+    if done {
+        let _ = crate::server::save_setting("wake_train", &serde_json::json!(false));
+        crate::logfile::line(&format!(
+            "wake training: done, {taught} samples, {} aliases",
+            aliases().len()
+        ));
+        crate::toast::show("Vesper", "Wake word training finished.");
+    }
+    done
 }
 
 // Cuts a stream of mono samples into utterances: starts when a chunk is loud, ends after 0.7 s of
@@ -215,8 +287,13 @@ impl Segmenter {
     }
 }
 
+fn train_on() -> bool {
+    config::load()["wake_train"].as_bool() == Some(true)
+}
+
+// Training needs the mic open even when the wake word itself is off.
 fn wake_on() -> bool {
-    config::load()["wake_word"].as_bool() == Some(true)
+    config::load()["wake_word"].as_bool() == Some(true) || train_on()
 }
 
 fn wake_listener(ctx: &WhisperContext, send: &dyn Fn(VoiceEvent)) {
@@ -264,10 +341,23 @@ fn wake_session(ctx: &WhisperContext, send: &dyn Fn(VoiceEvent)) -> Result<(), S
     let mut segmenter = Segmenter::new(threshold, rate as usize);
     let mut mute_until = Instant::now();
     let mut awaiting: Option<Instant> = None;
+    // (samples heard, when it began) while Settings' training is on.
+    let mut training: Option<(usize, Instant)> = None;
     loop {
         let chunk = match chunks.recv_timeout(Duration::from_secs(2)) {
             Ok(chunk) => chunk,
-            Err(mpsc::RecvTimeoutError::Timeout) if wake_on() => continue,
+            Err(mpsc::RecvTimeoutError::Timeout) if wake_on() => {
+                // Silence still ends a training that ran out of time.
+                if !train_on() {
+                    training = None;
+                }
+                if let Some((taught, started)) = &mut training
+                    && train("", taught, *started)
+                {
+                    training = None;
+                }
+                continue;
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => return Ok(()),
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err("the mic stopped".into()),
         };
@@ -287,10 +377,19 @@ fn wake_session(ctx: &WhisperContext, send: &dyn Fn(VoiceEvent)) -> Result<(), S
         };
         let audio = to_mono_16k(&utterance, 1, rate);
         let heard = transcribe(ctx, &audio)?;
+        if train_on() {
+            // Learning, not obeying: nothing said now is acted on.
+            let (taught, started) = training.get_or_insert((0, Instant::now()));
+            if train(&heard, taught, *started) {
+                training = None;
+            }
+            continue;
+        }
+        training = None;
         if awaiting.take().is_some_and(|t| t.elapsed() < FOLLOW_UP) {
             send(VoiceEvent::HeardWake(heard));
         } else {
-            match after_wake(&heard, &wake_name()) {
+            match after_wake(&heard, &wake_name(), &aliases()) {
                 Some(command) if command.is_empty() => {
                     send(VoiceEvent::Listening);
                     awaiting = Some(Instant::now());
@@ -431,7 +530,7 @@ mod wake_tests {
 
     #[test]
     fn the_wake_phrase_opens_an_utterance_and_the_rest_is_the_request() {
-        let wake = |heard: &str| after_wake(heard, "vesper");
+        let wake = |heard: &str| after_wake(heard, "vesper", &[]);
         assert_eq!(
             wake("Hey, Vesper. What's the time?").as_deref(),
             Some("What's the time?")
@@ -455,10 +554,46 @@ mod wake_tests {
         assert_eq!(wake(""), None);
         // Another name works too, and short ones must match exactly.
         assert_eq!(
-            after_wake("hey Jarvis, lights", "jarvis").as_deref(),
+            after_wake("hey Jarvis, lights", "jarvis", &[]).as_deref(),
             Some("lights")
         );
-        assert_eq!(after_wake("hey bob", "tom"), None);
+        assert_eq!(after_wake("hey bob", "tom", &[]), None);
+    }
+
+    #[test]
+    fn learned_aliases_wake_her_and_training_only_keeps_near_misses() {
+        // Whisper writes this user's "hey vesper" as "a fester": unknown until it is learned.
+        let learned = vec!["a fester".to_string()];
+        assert_eq!(after_wake("a fester what time", "vesper", &[]), None);
+        assert_eq!(
+            after_wake("A fester, what time is it", "vesper", &learned).as_deref(),
+            Some("what time is it")
+        );
+        assert_eq!(
+            after_wake("a fester", "vesper", &learned).as_deref(),
+            Some("")
+        );
+        // Only at the start, like the real phrase.
+        assert_eq!(
+            after_wake("I told her about a fester today", "vesper", &learned),
+            None
+        );
+
+        assert_eq!(
+            alias_candidate("A fester.", "vesper").as_deref(),
+            Some("a fester")
+        );
+        assert_eq!(
+            alias_candidate("Hey Vesper", "vesper").as_deref(),
+            Some("hey vesper")
+        );
+        // Long sentences, empty audio and unrelated words are never saved.
+        assert_eq!(
+            alias_candidate("turn the lights off please", "vesper"),
+            None
+        );
+        assert_eq!(alias_candidate("thank you", "vesper"), None);
+        assert_eq!(alias_candidate("", "vesper"), None);
     }
 
     #[test]
