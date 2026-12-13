@@ -45,6 +45,7 @@ mod tray;
 mod update;
 mod vault;
 mod voice;
+mod wakeword;
 
 use std::collections::VecDeque;
 use std::f32::consts::TAU;

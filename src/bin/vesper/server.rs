@@ -526,9 +526,18 @@ fn route(request: &Request, shared: &Shared) -> (u16, Value) {
         ("GET", "/cmd/scratch") => list_dir(vault.as_deref(), "scratch", q("dir")),
         ("GET", "/cmd/scratch/content") => read_in(vault.as_deref(), "scratch", q("path")),
         ("GET", "/cmd/weather") => weather(conf["city"].as_str().unwrap_or("").trim()),
-        ("GET", "/cmd/settings") => (200, conf),
+        ("GET", "/cmd/settings") => {
+            let mut conf = conf;
+            conf["wake_trained"] = json!(crate::wakeword::Model::load().is_some());
+            (200, conf)
+        }
         ("POST", "/cmd/settings") => {
             let key = body["key"].as_str().unwrap_or("");
+            // Not a stored setting: the Settings button that erases the enrolled voice templates.
+            if key == "wake_forget" {
+                crate::wakeword::forget();
+                return (200, json!({"ok": true, "key": key}));
+            }
             if !SETTINGS_ALLOWED.contains(&key) {
                 return (400, json!({"error": format!("key '{key}' not patchable")}));
             }
@@ -638,6 +647,7 @@ const SETTINGS_ALLOWED: &[&str] = &[
     "wake_threshold",
     "wake_train",
     "wake_aliases",
+    "wake_forget",
     "phone_webhook_url",
     "phone_after_minutes",
     "auto_update",

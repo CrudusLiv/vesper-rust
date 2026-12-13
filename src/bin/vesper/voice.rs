@@ -12,7 +12,7 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 use serde_json::Value;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
-use crate::{config, keys};
+use crate::{config, keys, wakeword};
 
 // cpal puts a thread with no COM mode into STA, where opening the mic can fail with
 // "Cannot change thread mode". Claim MTA first, like the speaker thread does.
@@ -167,14 +167,6 @@ fn after_wake(heard: &str, name: &str, aliases: &[String]) -> Option<String> {
     )
 }
 
-// ---- Training: `wake_train` in config.json (the Settings button). While it is on, nothing is acted
-// on; each short utterance close to "hey <name>" is saved as an alias, so the way Whisper writes
-// the name in this voice counts from then on. Only that phrase is kept: no other transcript is
-// stored or logged. It switches itself off after TRAIN_SAMPLES phrases or TRAIN_FOR.
-const TRAIN_SAMPLES: usize = 8;
-const TRAIN_FOR: Duration = Duration::from_secs(120);
-const MAX_ALIASES: usize = 20;
-
 fn aliases() -> Vec<String> {
     config::load()["wake_aliases"]
         .as_array()
@@ -184,45 +176,77 @@ fn aliases() -> Vec<String> {
         .collect()
 }
 
-// The phrase to remember for `heard`, if it is short and near enough "hey <name>".
-fn alias_candidate(heard: &str, name: &str) -> Option<String> {
-    let words: Vec<String> = heard
-        .split_whitespace()
-        .map(plain)
-        .filter(|w| !w.is_empty())
-        .collect();
-    let phrase = words.join(" ");
-    let target = format!("hey {name}");
-    (!words.is_empty() && words.len() <= 3 && edit_distance(&phrase, &target) <= target.len() / 2)
-        .then_some(phrase)
+// ---- Enrollment: `wake_train` in config.json (the Settings button). You say the phrase
+// TRAIN_SAMPLES times; each recording becomes a template (see wakeword.rs) and nothing said while
+// it is on is acted on. Only numbers are saved: no audio, no transcript. It switches itself off
+// when it has enough recordings or after TRAIN_FOR.
+const TRAIN_SAMPLES: usize = 8;
+const TRAIN_MIN: usize = 4;
+const TRAIN_FOR: Duration = Duration::from_secs(120);
+// "hey vesper" takes about a second; much longer is a sentence or two phrases run together.
+const PHRASE_SECS: std::ops::RangeInclusive<f32> = 0.3..=1.8;
+
+struct Enrolling {
+    templates: Vec<Vec<wakeword::Frame>>,
+    started: Instant,
 }
 
-// Handles one utterance in training; true once training is over.
-fn train(heard: &str, taught: &mut usize, started: Instant) -> bool {
-    let name = wake_name();
-    if let Some(phrase) = alias_candidate(heard, &name) {
-        *taught += 1;
-        let mut all = aliases();
-        // Already understood without help (or already learned): counts, adds nothing.
-        if after_wake(&phrase, &name, &all).is_none() && all.len() < MAX_ALIASES {
-            all.push(phrase);
-            let _ = crate::server::save_setting("wake_aliases", &serde_json::json!(all));
+impl Enrolling {
+    fn new() -> Self {
+        Enrolling {
+            templates: Vec::new(),
+            started: Instant::now(),
         }
-        crate::toast::show(
-            "Vesper",
-            &format!("Heard it ({taught} of {TRAIN_SAMPLES}). Say \"hey {name}\" again."),
-        );
     }
-    let done = *taught >= TRAIN_SAMPLES || started.elapsed() > TRAIN_FOR;
-    if done {
-        let _ = crate::server::save_setting("wake_train", &serde_json::json!(false));
-        crate::logfile::line(&format!(
-            "wake training: done, {taught} samples, {} aliases",
-            aliases().len()
-        ));
-        crate::toast::show("Vesper", "Wake word training finished.");
+
+    // One utterance (16 kHz mono) while training, or None to just check the clock; true once over.
+    fn hear(&mut self, utterance: Option<(&[f32], f32)>) -> bool {
+        if let Some((audio, loudness)) = utterance
+            && let Some(range) = wakeword::span(audio, loudness)
+        {
+            let secs = range.len() as f32 / WHISPER_RATE as f32;
+            if PHRASE_SECS.contains(&secs) {
+                self.templates.push(wakeword::features(&audio[range]));
+                crate::toast::show(
+                    "Vesper",
+                    &format!(
+                        "Heard it ({} of {TRAIN_SAMPLES}). Say \"hey {}\" again.",
+                        self.templates.len(),
+                        wake_name()
+                    ),
+                );
+            } else {
+                crate::logfile::line(&format!(
+                    "wake training: skipped a {secs:.1} s recording, a phrase is about 1 s"
+                ));
+            }
+        }
+        let done = self.templates.len() >= TRAIN_SAMPLES || self.started.elapsed() > TRAIN_FOR;
+        if done {
+            let _ = crate::server::save_setting("wake_train", &serde_json::json!(false));
+            let count = self.templates.len();
+            let (log, toast) = if count < TRAIN_MIN {
+                (
+                    format!("wake training: only {count} usable recordings, nothing saved"),
+                    "Not enough clear recordings. Try again somewhere quieter.".to_string(),
+                )
+            } else {
+                match wakeword::Model::save(std::mem::take(&mut self.templates)) {
+                    Ok(t) => (
+                        format!("wake training: saved {count} recordings, match limit {t:.1}"),
+                        "Wake word training finished.".to_string(),
+                    ),
+                    Err(e) => (
+                        format!("wake training: couldn't save: {e}"),
+                        "Couldn't save the wake word training.".to_string(),
+                    ),
+                }
+            };
+            crate::logfile::line(&log);
+            crate::toast::show("Vesper", &toast);
+        }
+        done
     }
-    done
 }
 
 // Cuts a stream of mono samples into utterances: starts when a chunk is loud, ends after 0.7 s of
@@ -338,11 +362,17 @@ fn wake_session(ctx: &WhisperContext, send: &dyn Fn(VoiceEvent)) -> Result<(), S
         .as_f64()
         .filter(|t| (0.005..=0.1).contains(t))
         .unwrap_or(0.02) as f32;
+    crate::logfile::line(&format!(
+        "wake word: listening ({channels} ch, {rate} Hz, speech above {threshold})"
+    ));
     let mut segmenter = Segmenter::new(threshold, rate as usize);
+    // While training, the loudest the mic got in the last few seconds goes to the log (levels only,
+    // never speech), so a threshold set too high or a dead mic shows up.
+    let (mut peak, mut reported, mut utterances) = (0.0f32, Instant::now(), 0usize);
     let mut mute_until = Instant::now();
     let mut awaiting: Option<Instant> = None;
-    // (samples heard, when it began) while Settings' training is on.
-    let mut training: Option<(usize, Instant)> = None;
+    // The recordings so far while Settings' training is on.
+    let mut training: Option<Enrolling> = None;
     loop {
         let chunk = match chunks.recv_timeout(Duration::from_secs(2)) {
             Ok(chunk) => chunk,
@@ -351,9 +381,7 @@ fn wake_session(ctx: &WhisperContext, send: &dyn Fn(VoiceEvent)) -> Result<(), S
                 if !train_on() {
                     training = None;
                 }
-                if let Some((taught, started)) = &mut training
-                    && train("", taught, *started)
-                {
+                if training.as_mut().is_some_and(|t| t.hear(None)) {
                     training = None;
                 }
                 continue;
@@ -361,6 +389,17 @@ fn wake_session(ctx: &WhisperContext, send: &dyn Fn(VoiceEvent)) -> Result<(), S
             Err(mpsc::RecvTimeoutError::Timeout) => return Ok(()),
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err("the mic stopped".into()),
         };
+        peak = peak.max(chunk.iter().fold(0.0f32, |m, s| m.max(s.abs())));
+        if reported.elapsed() > Duration::from_secs(5) {
+            if train_on() {
+                crate::logfile::line(&format!(
+                    "wake training: mic peak {peak:.3}, speaking {}, talk key {}, utterances {utterances}",
+                    crate::speak::SPEAKING.load(Ordering::Relaxed),
+                    keys::PTT_DOWN.load(Ordering::Relaxed)
+                ));
+            }
+            (peak, reported) = (0.0, Instant::now());
+        }
         // Her own voice, push-to-talk and a paused Vesper never count (nor the echo after).
         if crate::speak::SPEAKING.load(Ordering::Relaxed)
             || keys::PTT_DOWN.load(Ordering::Relaxed)
@@ -376,19 +415,44 @@ fn wake_session(ctx: &WhisperContext, send: &dyn Fn(VoiceEvent)) -> Result<(), S
             continue;
         };
         let audio = to_mono_16k(&utterance, 1, rate);
-        let heard = transcribe(ctx, &audio)?;
+        utterances += 1;
         if train_on() {
-            // Learning, not obeying: nothing said now is acted on.
-            let (taught, started) = training.get_or_insert((0, Instant::now()));
-            if train(&heard, taught, *started) {
+            // Learning, not obeying: nothing said now is acted on, and nothing is transcribed.
+            let state = training.get_or_insert_with(Enrolling::new);
+            if state.hear(Some((&audio, threshold))) {
                 training = None;
             }
             continue;
         }
         training = None;
         if awaiting.take().is_some_and(|t| t.elapsed() < FOLLOW_UP) {
-            send(VoiceEvent::HeardWake(heard));
+            send(VoiceEvent::HeardWake(transcribe(ctx, &audio)?));
+        } else if let Some(model) = wakeword::Model::load() {
+            // Matched by sound, not spelling. Only the score is logged: no text, no audio.
+            let Some((score, end)) = model.detect(&audio, threshold) else {
+                continue;
+            };
+            let hit = score <= model.threshold;
+            crate::logfile::line(&format!(
+                "wake word: {} (score {score:.1}, needs {:.1} or less)",
+                if hit { "matched" } else { "no match" },
+                model.threshold
+            ));
+            if hit {
+                // The request is whatever follows the phrase; it alone goes to Whisper.
+                let rest = &audio[end.min(audio.len())..];
+                if wakeword::span(rest, threshold)
+                    .is_some_and(|r| r.len() >= WHISPER_RATE as usize / 2)
+                {
+                    send(VoiceEvent::HeardWake(transcribe(ctx, rest)?));
+                } else {
+                    send(VoiceEvent::Listening);
+                    awaiting = Some(Instant::now());
+                }
+            }
         } else {
+            // Not enrolled yet: fall back to reading the words.
+            let heard = transcribe(ctx, &audio)?;
             match after_wake(&heard, &wake_name(), &aliases()) {
                 Some(command) if command.is_empty() => {
                     send(VoiceEvent::Listening);
@@ -561,7 +625,7 @@ mod wake_tests {
     }
 
     #[test]
-    fn learned_aliases_wake_her_and_training_only_keeps_near_misses() {
+    fn learned_aliases_wake_her() {
         // Whisper writes this user's "hey vesper" as "a fester": unknown until it is learned.
         let learned = vec!["a fester".to_string()];
         assert_eq!(after_wake("a fester what time", "vesper", &[]), None);
@@ -578,22 +642,6 @@ mod wake_tests {
             after_wake("I told her about a fester today", "vesper", &learned),
             None
         );
-
-        assert_eq!(
-            alias_candidate("A fester.", "vesper").as_deref(),
-            Some("a fester")
-        );
-        assert_eq!(
-            alias_candidate("Hey Vesper", "vesper").as_deref(),
-            Some("hey vesper")
-        );
-        // Long sentences, empty audio and unrelated words are never saved.
-        assert_eq!(
-            alias_candidate("turn the lights off please", "vesper"),
-            None
-        );
-        assert_eq!(alias_candidate("thank you", "vesper"), None);
-        assert_eq!(alias_candidate("", "vesper"), None);
     }
 
     #[test]

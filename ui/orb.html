@@ -2270,23 +2270,23 @@ function _renderWakeWord(conf, container) {
   trainBtn.type = 'button';
   trainBtn.className = 'pill-btn';
   trainBtn.textContent = 'Train on my voice';
-  trainBtn.title = 'Opens the mic for up to 2 minutes: say "hey Vesper" 8 times. Only that phrase is kept; nothing is acted on meanwhile.';
+  trainBtn.title = 'Opens the mic for up to 2 minutes: say "hey Vesper" 8 times, a clear pause after each. Only numbers describing your voice are kept (no audio, no text); nothing is acted on meanwhile.';
   const forgetBtn = document.createElement('button');
   forgetBtn.type = 'button';
   forgetBtn.className = 'pill-btn';
-  forgetBtn.textContent = 'Forget learned phrases';
+  forgetBtn.textContent = 'Forget my voice';
   const learned = document.createElement('span');
   learned.className = 'settings-save-hint';
-  const showLearned = list => { learned.textContent = list.length ? 'Learned: ' + list.join(', ') : 'Nothing learned yet'; };
-  showLearned(Array.isArray(conf.wake_aliases) ? conf.wake_aliases : []);
+  const showLearned = trained => { learned.textContent = trained ? 'Trained on your voice' : 'Not trained yet: she reads the words instead'; };
+  showLearned(conf.wake_trained === true);
   row.append(trainBtn, forgetBtn, learned);
   container.appendChild(row);
   trainBtn.addEventListener('click', async () => {
     const ok = await _saveSetting('wake_train', true, null);
-    learned.textContent = ok ? 'Listening: say "hey Vesper" 8 times (a notification confirms each)' : 'could not start';
+    learned.textContent = ok ? 'Listening: say "hey Vesper" 8 times with a pause after each (a notification confirms each)' : 'could not start';
   });
   forgetBtn.addEventListener('click', async () => {
-    if (await _saveSetting('wake_aliases', [], null)) showLearned([]);
+    if (await _saveSetting('wake_forget', true, null)) showLearned(false);
   });
 }
 
