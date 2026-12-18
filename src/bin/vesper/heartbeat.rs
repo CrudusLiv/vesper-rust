@@ -194,7 +194,7 @@ pub fn count_unread() -> usize {
 // ---- Windows signals -------------------------------------------------------
 
 // Why Windows itself would hold notifications right now: a full-screen app or game, a
-// presentation, or Windows' own quiet time. Windows 11's Focus toggle isn't exposed here.
+// presentation, or Windows' own quiet time, or Windows 11's Do Not Disturb toggle.
 pub fn do_not_disturb() -> Option<&'static str> {
     use windows::Win32::UI::Shell::{
         QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN,
@@ -205,8 +205,29 @@ pub fn do_not_disturb() -> Option<&'static str> {
         QUNS_RUNNING_D3D_FULL_SCREEN => Some("a full-screen game"),
         QUNS_PRESENTATION_MODE => Some("presentation mode"),
         QUNS_QUIET_TIME => Some("Windows quiet time"),
-        _ => None,
+        _ => windows_dnd_on().then_some("Windows Do Not Disturb"),
     }
+}
+
+// Windows 11's Do Not Disturb switches all toasts off in this per-user value (absent while it's
+// never been used, so absent means off-duty). ponytail: unverified against a live toggle, and a
+// timed Focus session may not write it; a mode with `quiet_minutes` covers that.
+fn windows_dnd_on() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::w;
+    let (mut data, mut size) = (1u32, 4u32);
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings"),
+            w!("NOC_GLOBAL_SETTING_TOASTS_ENABLED"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut data as *mut u32).cast()),
+            Some(&mut size),
+        )
+    };
+    status.is_ok() && data == 0
 }
 
 fn running_processes() -> Vec<String> {

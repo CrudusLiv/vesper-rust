@@ -11,6 +11,7 @@ mod clipboard;
 mod clock;
 mod config;
 mod context;
+mod discord;
 mod embed;
 mod files;
 mod finance;
@@ -143,7 +144,14 @@ struct App {
     unprompted: Vec<String>,
     gate: gate::Gate,
     facts: Sender<String>,
-    queued: VecDeque<String>,
+    // Typed or phone messages waiting for the current reply to finish; true = came from the phone.
+    queued: VecDeque<(String, bool)>,
+    // Messages from the user's Discord bot chat, and the state of the phone turn being answered:
+    // its reply goes back to Discord (text + voice message) and isn't spoken on the PC.
+    phone: Receiver<String>,
+    next_from_phone: bool,
+    phone_turn: bool,
+    phone_reply: String,
     tool_running: Option<String>,
     server: Option<server::Server>,
     // orb.html in WebView2, filling the window; None falls back to the plain egui chat.
@@ -270,6 +278,10 @@ impl App {
         let speaker = speak::spawn(&config::load())
             .map_err(|e| log.push((Who::System, format!("speech off: {e}"))))
             .ok();
+        let phone = {
+            let ctx = cc.egui_ctx.clone();
+            discord::spawn(move || ctx.request_repaint())
+        };
 
         let conf = config::load();
         if let Err(e) = keys::start(conf["ptt_key"].as_str().unwrap_or("`")) {
@@ -438,6 +450,10 @@ impl App {
             gate: gate::Gate::default(),
             facts,
             queued: VecDeque::new(),
+            phone,
+            next_from_phone: false,
+            phone_turn: false,
+            phone_reply: String::new(),
             tool_running: None,
             server,
             webview,
@@ -470,6 +486,7 @@ impl App {
     }
 
     fn send(&mut self) {
+        let from_phone = std::mem::take(&mut self.next_from_phone);
         let text = self.input.trim().to_string();
         if text.is_empty() || self.thinking {
             return;
@@ -485,20 +502,48 @@ impl App {
                 "Back online."
             };
             self.show(Who::Vesper, reply.into());
-            if !pause {
+            if from_phone {
+                discord::reply(&config::load(), reply, None);
+            } else if !pause {
                 self.say(Say::Text(reply.into()));
             }
             return;
         }
         if config::paused() {
-            self.show(
-                Who::System,
-                "Paused. Say \"resume duties\" or use the tray to bring Vesper back.".into(),
-            );
+            let note = "Paused. Say \"resume duties\" or use the tray to bring Vesper back.";
+            self.show(Who::System, note.into());
+            if from_phone {
+                discord::reply(&config::load(), note, None);
+            }
             return;
         }
         self.remember_turn("user", &text);
+        self.phone_turn = from_phone;
+        self.phone_reply.clear();
         self.ask(&text);
+        if from_phone && !self.thinking {
+            // The brain never got it (ask has already shown why), so nothing will answer the phone.
+            self.phone_turn = false;
+            discord::reply(
+                &config::load(),
+                "I can't think right now: my brain isn't running.",
+                None,
+            );
+        }
+    }
+
+    // The phone turn's reply is complete (or failed): it goes back to Discord as text and a voice
+    // message, and was never spoken on the PC.
+    fn finish_phone_turn(&mut self) {
+        if !std::mem::take(&mut self.phone_turn) {
+            return;
+        }
+        let reply = std::mem::take(&mut self.phone_reply);
+        discord::reply(
+            &config::load(),
+            &speak::strip_tags(&reply),
+            self.speaker.clone(),
+        );
     }
 
     fn post(&self, event: Value) {
@@ -565,9 +610,10 @@ impl App {
             self.post(json!({"type": "amplitude", "value": voice::level()}));
         }
         if !self.thinking
-            && let Some(text) = self.queued.pop_front()
+            && let Some((text, from_phone)) = self.queued.pop_front()
         {
             self.input = text;
+            self.next_from_phone = from_phone;
             self.send();
         }
     }
@@ -690,6 +736,12 @@ impl App {
             let said = std::mem::take(&mut self.unprompted).join("\n");
             format!("(Since the last message you said this on your own:\n{said})\n\n{text}")
         };
+        // The brain session outlives its system prompt's clock, so every message carries the time.
+        let now = clock::Local::now();
+        let text = format!(
+            "(Time now: {})\n{text}",
+            now.stamp(now.utc).replace('T', " ")
+        );
         let sent = match &mut self.brain {
             Some((brain, _)) => brain
                 .send(&text)
@@ -763,6 +815,9 @@ impl eframe::App for App {
                 BrainEvent::NewMessage => {
                     self.tool_done();
                     self.close_reply();
+                    if !self.phone_reply.is_empty() {
+                        self.phone_reply.push('\n');
+                    }
                 }
                 BrainEvent::Tool(name) => {
                     self.tool_done();
@@ -776,12 +831,16 @@ impl eframe::App for App {
                         _ => self.log.push((Who::Vesper, text.clone())),
                     }
                     self.reply_open = true;
-                    self.unspoken.push_str(&text);
-                    let (sentences, rest) =
-                        speak::split_sentences(&self.unspoken, MIN_SPOKEN_CHARS);
-                    self.unspoken = rest;
-                    for sentence in sentences {
-                        self.say(Say::Text(sentence));
+                    if self.phone_turn {
+                        self.phone_reply.push_str(&text);
+                    } else {
+                        self.unspoken.push_str(&text);
+                        let (sentences, rest) =
+                            speak::split_sentences(&self.unspoken, MIN_SPOKEN_CHARS);
+                        self.unspoken = rest;
+                        for sentence in sentences {
+                            self.say(Say::Text(sentence));
+                        }
                     }
                 }
                 BrainEvent::Done(usage) => {
@@ -791,6 +850,7 @@ impl eframe::App for App {
                     }
                     self.close_reply();
                     self.thinking = false;
+                    self.finish_phone_turn();
                     record_usage(&usage);
                     let today = &server::usage()["today"];
                     self.post(json!({
@@ -804,6 +864,10 @@ impl eframe::App for App {
                     self.tool_done();
                     self.close_reply();
                     self.thinking = false;
+                    if self.phone_turn && self.phone_reply.is_empty() {
+                        self.phone_reply = format!("Something went wrong: {e}");
+                    }
+                    self.finish_phone_turn();
                     // Python's supervisor: a dead brain process is restarted, not left for dead.
                     if e == brain::EXITED && self.brain_restarts < MAX_BRAIN_RESTARTS {
                         self.brain_restarts += 1;
@@ -946,11 +1010,16 @@ impl eframe::App for App {
             }
         }
 
+        // Texts and voice messages from the user's phone wait their turn like typed ones.
+        for text in self.phone.try_iter().collect::<Vec<_>>() {
+            self.queued.push_back((text, true));
+        }
+
         let commands: Vec<server::Cmd> = self.commands.try_iter().collect();
         for command in commands {
             match command {
                 // Answered in order once the current reply is done.
-                server::Cmd::Input(text) if self.thinking => self.queued.push_back(text),
+                server::Cmd::Input(text) if self.thinking => self.queued.push_back((text, false)),
                 server::Cmd::Input(text) => {
                     self.input = text;
                     self.send();
@@ -1228,7 +1297,7 @@ fn boot_problems() -> Vec<String> {
 fn system_prompt(dir: &Path) -> String {
     let t = unsafe { GetLocalTime() };
     let mut prompt = format!(
-        "{TRUST_NOTE}\n\n{}\n\n{VOICE_NOTE}\n\n{ACTION_NOTE}\n\n{FRESHNESS_NOTE}\n\nCurrent time: {:04}-{:02}-{:02} {:02}:{:02} (local)",
+        "{TRUST_NOTE}\n\n{}\n\n{VOICE_NOTE}\n\n{ACTION_NOTE}\n\n{FRESHNESS_NOTE}\n\nThis session started at {:04}-{:02}-{:02} {:02}:{:02} (local); each message says the time now, trust that over this.",
         persona(dir),
         t.wYear,
         t.wMonth,

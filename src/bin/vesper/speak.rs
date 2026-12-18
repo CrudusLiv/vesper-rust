@@ -25,6 +25,9 @@ const KOKORO_RATE: u32 = 24_000;
 
 pub enum Say {
     Text(String),
+    // Speak this to a file, not the speakers: the samples and their rate come back on the sender
+    // (None when the engine can't hand audio over).
+    Render(String, Sender<Option<(Vec<f32>, u32)>>),
     Stop,
 }
 
@@ -188,7 +191,14 @@ pub fn spawn(conf: &Value) -> Result<Sender<Say>, String> {
                 stop(&engine);
             }
             for say in batch {
-                let Say::Text(text) = say else { continue };
+                let text = match say {
+                    Say::Text(text) => text,
+                    Say::Render(text, back) => {
+                        let _ = back.send(render(&mut engine, &speakable(&text)));
+                        continue;
+                    }
+                    Say::Stop => continue,
+                };
                 let text = speakable(&text);
                 if text.is_empty() || crate::config::paused() {
                     continue;
@@ -201,6 +211,18 @@ pub fn spawn(conf: &Value) -> Result<Sender<Say>, String> {
         }
     });
     Ok(tx)
+}
+
+fn render(engine: &mut Engine, text: &str) -> Option<(Vec<f32>, u32)> {
+    if text.is_empty() {
+        return None;
+    }
+    match engine {
+        Engine::Chatterbox { tts, .. } => tts.synth(text).ok().map(|a| (a, tts.rate)),
+        Engine::Kokoro { tts, .. } => tts.synth(&strip_tags(text)).ok().map(|a| (a, KOKORO_RATE)),
+        // Windows' own voice speaks straight to the speakers; there are no samples to send.
+        Engine::Sapi(_) | Engine::Silent => None,
+    }
 }
 
 fn speak(engine: &mut Engine, text: &str) {

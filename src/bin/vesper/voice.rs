@@ -74,6 +74,7 @@ fn run(
         WhisperContext::new_with_params(model, WhisperContextParameters::default())
             .map_err(|e| format!("loading {}: {e}", model.display()))?,
     );
+    let _ = SHARED.set(Arc::clone(&ctx));
     // The wake-word thread idles until `wake_word` is switched on, so Settings can start it live.
     {
         let ctx = Arc::clone(&ctx);
@@ -503,6 +504,19 @@ fn listen_once(ctx: &WhisperContext, send: &dyn Fn(VoiceEvent)) -> Result<(), St
     send(VoiceEvent::Transcribing);
     send(VoiceEvent::Heard(transcribe(ctx, &audio)?));
     Ok(())
+}
+
+// The loaded model, shared so other threads (a phone voice message) can transcribe without
+// loading a second copy.
+static SHARED: std::sync::OnceLock<Arc<WhisperContext>> = std::sync::OnceLock::new();
+
+// 16 kHz mono samples to text.
+pub fn transcribe_clip(audio: &[f32]) -> Result<String, String> {
+    let ctx = SHARED.get().ok_or("the speech model isn't loaded")?;
+    if audio.len() < MIN_SAMPLES {
+        return Ok(String::new());
+    }
+    transcribe(ctx, audio)
 }
 
 fn transcribe(ctx: &WhisperContext, audio: &[f32]) -> Result<String, String> {

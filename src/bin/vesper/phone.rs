@@ -2,8 +2,8 @@
 // said aloud (timers, reminders, nags) is also posted to a webhook they set up, so it reaches
 // them. A Discord webhook URL gets Discord's JSON; any other https URL (ntfy.sh/<topic>, say) gets
 // the text as the body. Off unless config.json has "phone_webhook_url". Replies from the phone
-// aren't supported: that needs a bot account and its token. The URL is a secret, so it never
-// goes into the log.
+// need the Discord bot instead (discord.rs); when it's set up, pushes go through it and the
+// webhook is ignored. The URL is a secret, so it never goes into the log.
 use std::thread;
 
 use serde_json::{Value, json};
@@ -13,13 +13,16 @@ const DEFAULT_AWAY_MINUTES: u64 = 10;
 const MAX_CHARS: usize = 1500;
 
 // The webhook to use right now, if there is one and the user has been away long enough.
-fn target(conf: &Value, idle_secs: u64) -> Option<String> {
-    let url = conf["phone_webhook_url"].as_str()?.trim();
-    let after = conf["phone_after_minutes"]
+fn away_secs(conf: &Value) -> u64 {
+    conf["phone_after_minutes"]
         .as_u64()
         .unwrap_or(DEFAULT_AWAY_MINUTES)
-        * 60;
-    (url.starts_with("https://") && idle_secs >= after).then(|| url.to_string())
+        * 60
+}
+
+fn target(conf: &Value, idle_secs: u64) -> Option<String> {
+    let url = conf["phone_webhook_url"].as_str()?.trim();
+    (url.starts_with("https://") && idle_secs >= away_secs(conf)).then(|| url.to_string())
 }
 
 fn is_discord(url: &str) -> bool {
@@ -32,6 +35,12 @@ fn is_discord(url: &str) -> bool {
 }
 
 pub fn push(conf: &Value, text: &str, idle_secs: u64) {
+    if crate::discord::ready(conf) {
+        if idle_secs >= away_secs(conf) {
+            crate::discord::push(conf, &text.chars().take(MAX_CHARS).collect::<String>());
+        }
+        return;
+    }
     let Some(url) = target(conf, idle_secs) else {
         return;
     };

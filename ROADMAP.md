@@ -23,7 +23,8 @@ Ticked items are done.
 
 - [x] **Wake word** ("hey Vesper") alongside push-to-talk: opt-in `wake_word`, local Whisper on loudness-cut utterances, silent while she speaks or you hold the talk key, can't approve cards. Untested by ear: tune `wake_threshold` for your room
 - [x] **Wake word training**: Settings → Wake word → Train on my voice. Say "hey Vesper" 8 times (or 2 minutes pass); phrases close to it are saved as `wake_aliases` and wake her from then on. Also fuzzy name matching, `wakeword_keyword`, and `wake_threshold` is ignored outside 0.005 to 0.1. Untested by ear
-- [~] **Phone bridge**: one-way push done (`phone_webhook_url`: a Discord webhook or ntfy.sh topic gets timers and spoken lines when you're away). Replies from the phone need a bot account and token, not built
+- [x] **Phone bridge, one way**: `phone_webhook_url` (a Discord webhook or ntfy.sh topic) gets timers and spoken lines when you're away
+- [x] **Phone bridge, two way** (`discord.rs`): text or voice-message your own Discord bot; voice messages are decoded (Ogg Opus) and transcribed by the local Whisper, the brain answers, and the reply comes back as text plus a voice message. Only `discord_user_id` is listened to; the token lives in `.env`; those turns aren't spoken on the PC. Set-up is in the README. Untested against real Discord (needs your bot token): the upload and voice-message flag follow Discord's documented format
 - [x] **Clipboard history by voice**: opt-in `clipboard_history`, last 25 copies in memory only, skips password-manager copies, hides key-like entries from the model; `clipboard_history`, `restore_clipboard`
 
 ## Distribution and independence
@@ -67,7 +68,6 @@ Ticked items are done.
 ## What needs to be done
 
 ### Not built
-- [ ] **Two-way phone bridge** (replies from the phone): needs a bot account and token
 - [ ] **Local-model brain**: a tool-calling loop of our own in place of the `claude` CLI; its own project
 - [ ] **No local server for the UI** (see above): needs the GUI running while it is done, since every route changes
 
@@ -84,5 +84,6 @@ Ticked items are done.
 - [ ] **Screen memory and clipboard history** turned on for a few days: check the store doesn't grow oddly and secrets stay out
 
 ### Small known gaps
-- [ ] **Windows 11 Focus sessions** aren't detected as Do Not Disturb (a mode can hold speech with `quiet_minutes` instead)
-- [ ] **Python leftovers**: only comments that mention Python remain (`adopt_python_data` is gone)
+- [x] **Windows 11 Do Not Disturb** is read from the notification setting (`heartbeat::windows_dnd_on`). Unverified against a live toggle, and timed Focus sessions may not write it (a mode can hold speech with `quiet_minutes` instead)
+- [x] **Python leftovers**: only comments remain, kept on purpose: they say which Python behaviour or file format each module matches
+- [ ] **Phone approvals**: a gated tool asked for during a phone turn still waits at the PC and times out; approving from Discord isn't built (a hijacked Discord account would be able to approve things)

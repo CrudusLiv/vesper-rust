@@ -115,7 +115,18 @@ Vesper reads windows through Windows' own accessibility tree and OCR, points wit
 | `wake_train` / `wake_aliases` | Settings → Wake word → Train on my voice: say "hey Vesper" 8 times and the way speech-to-text writes it in your voice is saved to `wake_aliases`. Only that phrase is kept, nothing is acted on meanwhile |
 | `cursor_orb` / `orb_hotkey` | the orb that trails the pointer (on by default) and the key that hides or shows it for the session (default `ctrl+alt+o`). It glows gold for 8 s after you drag, double click or select with shift+arrows / ctrl+A |
 | `phone_webhook_url` | a Discord webhook or `https://ntfy.sh/<topic>`; timers and spoken lines are sent there after you've been away `phone_after_minutes` |
+| `discord_user_id` (+ `DISCORD_BOT_TOKEN` in `%APPDATA%\Vesper\.env`) | text or voice-message your own Discord bot from your phone; she answers with text and a voice message (`discord_voice_replies`, default on). Only your account is listened to. Set-up below |
 | `modes` | named routines, e.g. `{"work": {"open": ["code"], "volume": 30, "minimize_all": true}}` |
+
+### Talking to Vesper from your phone (Discord)
+
+1. [discord.com/developers/applications](https://discord.com/developers/applications) → New Application → **Bot** → Reset Token, copy it. Turn on **Message Content Intent** only if you'll use a server channel instead of a DM.
+2. Put `DISCORD_BOT_TOKEN=<token>` in `%APPDATA%\Vesper\.env`.
+3. OAuth2 → URL Generator → scope `bot`, permissions View Channels, Send Messages, Attach Files, Read Message History. Open the URL and add the bot to a private server of yours (a DM needs a server you share with it).
+4. In Discord, Settings → Advanced → Developer Mode, then right-click yourself → Copy User ID. Put it in `config.json` as `"discord_user_id": "123..."`. Optionally `"discord_channel_id"` to use a server channel instead of a DM.
+5. Message or voice-message the bot. Vesper picks it up within a few seconds, answers with text plus a voice message, and doesn't speak aloud on the PC for those turns.
+
+Anything that needs an approval card (sending mail, closing windows…) still waits for you at the PC and times out after 30 s. When the bot is set up, the away-from-PC pushes (timers, nudges) go through it instead of the webhook.
 
 ## Tech stack
 
